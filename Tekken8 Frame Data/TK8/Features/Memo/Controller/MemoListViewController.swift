@@ -261,6 +261,7 @@ final class MemoListViewController: BaseViewController {
             target: self,
             action: #selector(composeButtonTapped)
         )
+        composeButton.accessibilityIdentifier = "memo.list.compose"
         let ellipsisButton = UIBarButtonItem(
             image: UIImage(systemName: "ellipsis"),
             menu: UIMenu(options: .displayInline, children: menuItems)

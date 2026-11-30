@@ -41,6 +41,7 @@ final class MemoComposeView: BaseView {
 
     private let titleTextView: UITextView = {
         let textView = UITextView()
+        textView.accessibilityIdentifier = "memo.editor.title"
         textView.font = .systemFont(ofSize: 22, weight: .semibold)
         textView.textColor = .tkPrimaryText
         textView.backgroundColor = .clear
@@ -65,6 +66,7 @@ final class MemoComposeView: BaseView {
 
     private let bodyTextView: UITextView = {
         let textView = UITextView()
+        textView.accessibilityIdentifier = "memo.editor.body"
         textView.font = .systemFont(ofSize: 16)
         textView.textColor = .tkPrimaryText
         textView.backgroundColor = .clear

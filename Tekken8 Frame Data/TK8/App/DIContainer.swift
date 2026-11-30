@@ -102,9 +102,16 @@ final class DIContainer {
 
     @MainActor func makeMemoListViewController(characterListViewModel: any CharacterSelectable) -> MemoListViewController {
         let repository = DefaultMemoRepository(coreDataManager: coreDataManager)
-        let viewModel = MemoViewModel(memoRepository: repository)
+        let controller = makeMemoListViewController(characterListViewModel: characterListViewModel, repository: repository)
+        return withBottomAd(controller, placement: .memoList)
+    }
 
-        return withBottomAd(MemoListViewController(
+    @MainActor private func makeMemoListViewController(
+        characterListViewModel: any CharacterSelectable,
+        repository: MemoRepository
+    ) -> MemoListViewController {
+        let viewModel = MemoViewModel(memoRepository: repository)
+        return MemoListViewController(
             viewModel: viewModel,
             characterListViewModel: characterListViewModel,
             analytics: analytics,
@@ -116,8 +123,18 @@ final class DIContainer {
                 memo: memo,
                 draft: draft
             )
-        }, placement: .memoList)
+        }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func makeMemoAutosaveUITestViewController() -> MemoListViewController {
+        let characters = DefaultCharacterRepository(manager: supabaseManager, cache: frameDataCache)
+        return makeMemoListViewController(
+            characterListViewModel: CharacterListViewModel(characterRepository: characters),
+            repository: MemoAutosaveUITestRepository()
+        )
+    }
+    #endif
 
     @MainActor func makeMemoComposeViewController(
         memoViewModel: MemoViewModel,

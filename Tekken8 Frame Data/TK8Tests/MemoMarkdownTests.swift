@@ -19,6 +19,23 @@ final class MemoMarkdownTests: XCTestCase {
     }
 
     @MainActor
+    func test_orderedListContinuesAcrossBlankLinesAndRestartsAfterParagraph() throws {
+        let source = "3. First\n  \n1. Second\n\nNotes\n\n1. Another list"
+        let body = try readingBody(in: makeView(source: source))
+
+        XCTAssertEqual(body.text, "3. First\n  \n4. Second\n\nNotes\n\n1. Another list")
+    }
+
+    @MainActor
+    func test_blankQuoteLineSeparatesParagraphs() throws {
+        let source = "> **First\n> line**\n> \n> Second\n> line"
+        let text = try XCTUnwrap(readingBody(in: makeView(source: source)).attributedText)
+
+        XCTAssertEqual(text.string, "▎ First line\n\n▎ Second line")
+        XCTAssertTrue(try font(for: "First line", in: text).fontDescriptor.symbolicTraits.contains(.traitBold))
+    }
+
+    @MainActor
     func test_readingBodyAppliesHeadingEmphasisQuoteAndCodeStyles() throws {
         let source = "  ## Punishes ##\n- **Guaranteed** then _sometimes_\n> Stay close\nUse `d/f+2`."
         let view = makeView(source: source)

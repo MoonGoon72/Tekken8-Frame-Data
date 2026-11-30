@@ -177,6 +177,31 @@ final class MemoAutosaveRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func test_draftMenuSkipsBlankLinesWithoutChangingDraftInput() {
+        let repository = MockMemoRepository()
+        let drafts = MemoDraftStore()
+        let named = MemoDraft(
+            id: UUID(), memo: nil, title: "  \t", rawBody: "  \n  Punish notes",
+            characterName: "common", isPinned: false
+        )
+        let blank = MemoDraft(
+            id: UUID(), memo: nil, title: "", rawBody: "   ",
+            characterName: "common", isPinned: false
+        )
+        drafts.retain(blank)
+        drafts.retain(named)
+        let list = makeList(repository: repository, drafts: drafts, analytics: RecordingAnalyticsClient())
+        list.loadViewIfNeeded()
+        list.setupNavigationBar()
+
+        let menu = list.navigationItem.rightBarButtonItems?
+            .first { $0.accessibilityLabel == "Memo Drafts".localized() }?.menu
+        XCTAssertEqual(menu?.children.map(\.title), ["Punish notes", "Untitled Memo".localized()])
+        XCTAssertEqual(drafts.drafts.map(\.title), [named.title, blank.title])
+        XCTAssertEqual(drafts.drafts.map(\.rawBody), [named.rawBody, blank.rawBody])
+    }
+
+    @MainActor
     func test_listDeletionClearsOnlyMatchingDraftEvenWhenRefreshFails() throws {
         let repository = MockMemoRepository()
         let first = try repository.save(character: "common", title: "First", body: "First\nBody", isPinned: false)

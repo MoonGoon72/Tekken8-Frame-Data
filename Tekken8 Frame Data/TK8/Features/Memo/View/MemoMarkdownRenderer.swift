@@ -87,6 +87,7 @@ enum MemoMarkdownRenderer {
                 }
                 continue
             }
+            let isBlank = line.allSatisfy(\.isWhitespace)
             let digits = block.prefix { ("0"..."9").contains($0) }
             let afterDigits = block.dropFirst(digits.count)
             let blockText: String
@@ -102,7 +103,7 @@ enum MemoMarkdownRenderer {
                 blockText = listItem(after: afterDigits.dropFirst(), indentation: indentation + digits.count + 1)
                 font = bodyFont
             } else {
-                orderedList = nil
+                if !isBlank { orderedList = nil }
                 let heading = block.prefix { $0 == "#" }
                 if (1...6).contains(heading.count), block.dropFirst(heading.count).first?.isWhitespace == true {
                     let content = block.dropFirst(heading.count).trimmingCharacters(in: .whitespaces)
@@ -115,10 +116,18 @@ enum MemoMarkdownRenderer {
                     marker = "• "
                     font = bodyFont
                 } else if let quote = quoteBody(line[...]) {
-                    blockText = appendContinuations(to: quote) { quoteBody($0[...]) }
-                    marker = "▎ "
+                    if quote.isEmpty {
+                        blockText = ""
+                        marker = ""
+                    } else {
+                        blockText = appendContinuations(to: quote) { line in
+                            guard let text = quoteBody(line[...]), !text.isEmpty else { return nil }
+                            return text
+                        }
+                        marker = "▎ "
+                    }
                     font = bodyFont
-                } else if !line.allSatisfy(\.isWhitespace) {
+                } else if !isBlank {
                     plainLines.append(line)
                     continue
                 } else {

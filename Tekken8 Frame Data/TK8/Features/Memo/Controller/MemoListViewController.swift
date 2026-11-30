@@ -277,9 +277,11 @@ final class MemoListViewController: BaseViewController {
             var buttons = [ellipsisButton, composeButton]
             if !draftStore.drafts.isEmpty {
                 let entries = draftStore.drafts.map { draft in
-                    let title = draft.title.split(whereSeparator: \.isNewline).first.map(String.init)
-                    let rawBody = draft.rawBody.split(whereSeparator: \.isNewline).first.map(String.init)
-                    return UIAction(title: title ?? rawBody ?? "Untitled Memo".localized()) { [weak self] _ in
+                    let title = [draft.title, draft.rawBody].lazy
+                        .flatMap { $0.split(whereSeparator: \.isNewline) }
+                        .map { $0.trimmingCharacters(in: .whitespaces) }
+                        .first { !$0.isEmpty }
+                    return UIAction(title: title ?? "Untitled Memo".localized()) { [weak self] _ in
                         self?.reopenDraft(id: draft.id)
                     }
                 }

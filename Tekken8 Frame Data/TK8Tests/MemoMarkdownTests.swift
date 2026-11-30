@@ -37,11 +37,11 @@ final class MemoMarkdownTests: XCTestCase {
 
     @MainActor
     func test_readingBodyAppliesHeadingEmphasisQuoteAndCodeStyles() throws {
-        let source = "  ## Punishes ##\n- **Guaranteed** then _sometimes_\n> Stay close\nUse `d/f+2`."
+        let source = "  ## Punishes ##\n- **Guaranteed** then _sometimes_\n> Stay close\n\nUse `d/f+2`."
         let view = makeView(source: source)
         let text = try XCTUnwrap(readingBody(in: view).attributedText)
 
-        XCTAssertEqual(text.string, "Punishes\n• Guaranteed then sometimes\n▎ Stay close\nUse d/f+2.")
+        XCTAssertEqual(text.string, "Punishes\n• Guaranteed then sometimes\n▎ Stay close\n\nUse d/f+2.")
         XCTAssertGreaterThan(try font(for: "Punishes", in: text).pointSize, try font(for: "Use", in: text).pointSize)
         XCTAssertTrue(try font(for: "Guaranteed", in: text).fontDescriptor.symbolicTraits.contains(.traitBold))
         XCTAssertTrue(try font(for: "sometimes", in: text).fontDescriptor.symbolicTraits.contains(.traitItalic))
@@ -96,6 +96,28 @@ final class MemoMarkdownTests: XCTestCase {
         XCTAssertEqual(text.string, "• Important on block\n▎ Command: u/f 2")
         XCTAssertTrue(try font(for: "on block", in: text).fontDescriptor.symbolicTraits.contains(.traitBold))
         XCTAssertTrue(try font(for: "u/f 2", in: text).fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+    }
+
+    @MainActor
+    func test_listAndQuoteRenderUnmarkedParagraphContinuations() throws {
+        let source = "- **Important\non block**\n> Use `u/f\n2`\n\nOutside"
+        let text = try XCTUnwrap(readingBody(in: makeView(source: source)).attributedText)
+
+        XCTAssertEqual(text.string, "• Important on block\n▎ Use u/f 2\n\nOutside")
+        XCTAssertTrue(try font(for: "on block", in: text).fontDescriptor.symbolicTraits.contains(.traitBold))
+        XCTAssertTrue(try font(for: "u/f 2", in: text).fontDescriptor.symbolicTraits.contains(.traitMonoSpace))
+    }
+
+    @MainActor
+    func test_nestedListsKeepSeparateItemsAndParentNumbering() throws {
+        let source = "3. Parent\n   - Child\n     continued\n   - Other\n1. Next"
+        let text = try XCTUnwrap(readingBody(in: makeView(source: source)).attributedText)
+
+        XCTAssertEqual(text.string, "3. Parent\n• Child continued\n• Other\n4. Next")
+        let child = (text.string as NSString).range(of: "Child").location
+        let parent = try XCTUnwrap(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
+        let nested = try XCTUnwrap(text.attribute(.paragraphStyle, at: child, effectiveRange: nil) as? NSParagraphStyle)
+        XCTAssertGreaterThan(nested.firstLineHeadIndent, parent.firstLineHeadIndent)
     }
 
     @MainActor

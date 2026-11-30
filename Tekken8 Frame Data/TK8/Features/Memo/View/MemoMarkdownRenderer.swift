@@ -26,7 +26,7 @@ enum MemoMarkdownRenderer {
         let bodyFont = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits)
         let headingFont = UIFontMetrics(forTextStyle: .headline)
             .scaledFont(for: .systemFont(ofSize: 20, weight: .semibold), compatibleWith: traits)
-        var orderedList: (separator: Swift.Character, nextNumber: Int)?
+        var listLevels: [ListLevel] = []
         var openFence: Substring?
         var plainLines: [String] = []
         let plainAttributes: [NSAttributedString.Key: Any] = [.font: bodyFont, .foregroundColor: UIColor.tkPrimaryText]
@@ -49,14 +49,12 @@ enum MemoMarkdownRenderer {
             return content.joined(separator: " ")
         }
 
-        func listItem(after marker: Substring, indentation: Int) -> String {
-            let body = marker.drop(while: { $0.isWhitespace })
-            let contentIndentation = indentation + marker.count - body.count
-            return appendContinuations(to: String(body)) { line in
-                let prefix = line.prefix { $0 == " " }
-                guard prefix.count >= contentIndentation, prefix.count < line.count else { return nil }
-                return String(line.dropFirst(contentIndentation))
-            }
+        func paragraphContinuation(_ line: String) -> String? {
+            let text = line.drop(while: \.isWhitespace)
+            guard !text.isEmpty, text.first != ">",
+                  listMarker(in: text) == nil, headingBody(in: text) == nil,
+                  !text.hasPrefix("```"), !text.hasPrefix("~~~") else { return nil }
+            return String(text)
         }
 
         func quoteBody(_ line: Substring) -> String? {
@@ -79,7 +77,7 @@ enum MemoMarkdownRenderer {
                 output.append(NSAttributedString(
                     string: line + (nextLine < lines.count ? "\n" : ""), attributes: plainAttributes
                 ))
-                orderedList = nil
+                listLevels.removeAll()
                 if let opened = openFence {
                     if fence.hasPrefix(opened) && afterFence.allSatisfy(\.isWhitespace) { openFence = nil }
                 } else {
@@ -88,41 +86,54 @@ enum MemoMarkdownRenderer {
                 continue
             }
             let isBlank = line.allSatisfy(\.isWhitespace)
-            let digits = block.prefix { ("0"..."9").contains($0) }
-            let afterDigits = block.dropFirst(digits.count)
             let blockText: String
             let marker: String
             let font: UIFont
+            var firstLineIndent: CGFloat = 0
 
-            if (1...9).contains(digits.count), let number = Int(digits),
-               let separator = afterDigits.first, ".)".contains(separator),
-               afterDigits.dropFirst().first?.isWhitespace == true {
-                let displayNumber = orderedList?.separator == separator ? orderedList?.nextNumber ?? number : number
-                orderedList = (separator, displayNumber + 1)
-                marker = "\(displayNumber). "
-                blockText = listItem(after: afterDigits.dropFirst(), indentation: indentation + digits.count + 1)
+            let allowsList = indentation < 4 || listLevels.contains {
+                indentation >= $0.indentation && indentation < $0.contentIndentation + 4
+            }
+            if allowsList, let item = listMarker(in: line.dropFirst(indentation)) {
+                while let previous = listLevels.last, previous.indentation > indentation {
+                    listLevels.removeLast()
+                }
+                let contentIndentation = indentation + item.sourceWidth
+                if listLevels.last.map({ indentation >= $0.contentIndentation }) ?? true {
+                    listLevels.append(ListLevel(indentation: indentation, contentIndentation: contentIndentation))
+                }
+
+                let depth = listLevels.count - 1
+                listLevels[depth].contentIndentation = contentIndentation
+                firstLineIndent = CGFloat(depth) * bodyFont.pointSize
+                if let number = item.number {
+                    let numbering = listLevels[depth].numbering
+                    let displayNumber = numbering?.separator == item.separator ? numbering?.nextNumber ?? number : number
+                    listLevels[depth].numbering = (item.separator, displayNumber + 1)
+                    marker = "\(displayNumber). "
+                } else {
+                    listLevels[depth].numbering = nil
+                    marker = "• "
+                }
+                blockText = appendContinuations(to: item.body, matching: paragraphContinuation)
                 font = bodyFont
             } else {
-                if !isBlank { orderedList = nil }
-                let heading = block.prefix { $0 == "#" }
-                if (1...6).contains(heading.count), block.dropFirst(heading.count).first?.isWhitespace == true {
-                    let content = block.dropFirst(heading.count).trimmingCharacters(in: .whitespaces)
+                if !isBlank { listLevels.removeAll() }
+                if let heading = headingBody(in: block) {
+                    let content = heading.trimmingCharacters(in: .whitespaces)
                     blockText = content.replacingOccurrences(of: #"\s+#+$"#, with: "", options: .regularExpression)
                     marker = ""
                     font = headingFont
-                } else if let bullet = block.first, "-+*".contains(bullet),
-                          block.dropFirst().first?.isWhitespace == true {
-                    blockText = listItem(after: block.dropFirst(), indentation: indentation + 1)
-                    marker = "• "
-                    font = bodyFont
                 } else if let quote = quoteBody(line[...]) {
                     if quote.isEmpty {
                         blockText = ""
                         marker = ""
                     } else {
                         blockText = appendContinuations(to: quote) { line in
-                            guard let text = quoteBody(line[...]), !text.isEmpty else { return nil }
-                            return text
+                            if let text = quoteBody(line[...]) {
+                                return text.isEmpty ? nil : text
+                            }
+                            return paragraphContinuation(line)
                         }
                         marker = "▎ "
                     }
@@ -140,7 +151,8 @@ enum MemoMarkdownRenderer {
             flushPlainParagraph(followedByLine: true)
             let paragraph = NSMutableParagraphStyle()
             paragraph.lineBreakMode = .byWordWrapping
-            paragraph.headIndent = (marker as NSString).size(withAttributes: [.font: font]).width
+            paragraph.firstLineHeadIndent = firstLineIndent
+            paragraph.headIndent = firstLineIndent + (marker as NSString).size(withAttributes: [.font: font]).width
             let attributes: [NSAttributedString.Key: Any] = [
                 .font: font,
                 .foregroundColor: UIColor.tkPrimaryText,
@@ -154,6 +166,43 @@ enum MemoMarkdownRenderer {
         }
         flushPlainParagraph(followedByLine: false)
         return output
+    }
+
+    private struct ListLevel {
+        let indentation: Int
+        var contentIndentation: Int
+        var numbering: (separator: Swift.Character, nextNumber: Int)?
+    }
+
+    private struct ListMarker {
+        let number: Int?
+        let separator: Swift.Character
+        let body: String
+        let sourceWidth: Int
+    }
+
+    private static func listMarker(in block: Substring) -> ListMarker? {
+        let digits = block.prefix { ("0"..."9").contains($0) }
+        let suffix = block.dropFirst(digits.count)
+        let afterMarker = suffix.dropFirst()
+        guard let separator = suffix.first, afterMarker.first?.isWhitespace == true else { return nil }
+
+        let number = Int(digits)
+        if digits.isEmpty {
+            guard "-+*".contains(separator) else { return nil }
+        } else {
+            guard (1...9).contains(digits.count), number != nil, ".)".contains(separator) else { return nil }
+        }
+
+        let body = afterMarker.drop(while: \.isWhitespace)
+        return ListMarker(number: number, separator: separator, body: String(body), sourceWidth: block.count - body.count)
+    }
+
+    private static func headingBody(in block: Substring) -> Substring? {
+        let marks = block.prefix { $0 == "#" }
+        let body = block.dropFirst(marks.count)
+        guard (1...6).contains(marks.count), body.first?.isWhitespace == true else { return nil }
+        return body
     }
 
     private static func appendInline(

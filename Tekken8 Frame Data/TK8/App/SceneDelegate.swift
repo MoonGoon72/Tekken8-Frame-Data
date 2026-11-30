@@ -22,6 +22,15 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = (scene as? UIWindowScene) else { return }
         
         let window = UIWindow(windowScene: windowScene)
+        #if DEBUG && targetEnvironment(simulator)
+        if ProcessInfo.processInfo.arguments.contains("-testMemoAutosaveFailure") {
+            window.rootViewController = UINavigationController(rootViewController: container.makeMemoAutosaveUITestViewController())
+            self.window = window
+            window.makeKeyAndVisible()
+            return
+        }
+        #endif
+
         container.appearance.register(window)
         
         Task {

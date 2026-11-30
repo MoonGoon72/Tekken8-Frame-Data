@@ -14,6 +14,7 @@ final class DIContainer {
     private let userDefaultsManager: UserDefaultsManageable
     private let preference: CharacterLayoutPreference
     private let analytics: AnalyticsClient
+    @MainActor private lazy var memoDraftStore = MemoDraftStore()
     @MainActor private lazy var purchases = AdRemovalPurchaseService(store: StoreKitAdRemovalStore())
     @MainActor private lazy var ads = BannerAdService(purchases: purchases)
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
@@ -101,30 +102,55 @@ final class DIContainer {
 
     @MainActor func makeMemoListViewController(characterListViewModel: any CharacterSelectable) -> MemoListViewController {
         let repository = DefaultMemoRepository(coreDataManager: coreDataManager)
-        let viewModel = MemoViewModel(memoRepository: repository)
+        let controller = makeMemoListViewController(characterListViewModel: characterListViewModel, repository: repository)
+        return withBottomAd(controller, placement: .memoList)
+    }
 
-        return withBottomAd(MemoListViewController(
+    @MainActor private func makeMemoListViewController(
+        characterListViewModel: any CharacterSelectable,
+        repository: MemoRepository
+    ) -> MemoListViewController {
+        let viewModel = MemoViewModel(memoRepository: repository)
+        return MemoListViewController(
             viewModel: viewModel,
             characterListViewModel: characterListViewModel,
-            analytics: analytics
-        ) { memo in
-                self.makeMemoComposeViewController(
-                    memoViewModel: viewModel,
-                    characterListViewModel: characterListViewModel,
-                    memo: memo
-                )
-            }, placement: .memoList)
+            analytics: analytics,
+            draftStore: memoDraftStore
+        ) { memo, draft in
+            self.makeMemoComposeViewController(
+                memoViewModel: viewModel,
+                characterListViewModel: characterListViewModel,
+                memo: memo,
+                draft: draft
+            )
+        }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func makeMemoAutosaveUITestViewController() -> MemoListViewController {
+        let characters = DefaultCharacterRepository(manager: supabaseManager, cache: frameDataCache)
+        return makeMemoListViewController(
+            characterListViewModel: CharacterListViewModel(characterRepository: characters),
+            repository: MemoAutosaveUITestRepository()
+        )
+    }
+    #endif
 
     @MainActor func makeMemoComposeViewController(
         memoViewModel: MemoViewModel,
         characterListViewModel: any CharacterSelectable,
-        memo: Memo?
+        memo: Memo?,
+        draft: MemoDraft?
     ) -> MemoComposeViewController {
         MemoComposeViewController(
-            memoViewModel: memoViewModel,
+            composeViewModel: MemoComposeViewModel(
+                memoViewModel: memoViewModel,
+                memo: memo,
+                analytics: analytics,
+                draft: draft,
+                draftStore: memoDraftStore
+            ),
             characterListViewModel: characterListViewModel,
-            memo: memo,
             analytics: analytics,
             makeCharacterSelectViewController: { self.makeCharacterSelectViewController(viewModel: characterListViewModel)
             }

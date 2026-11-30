@@ -46,22 +46,35 @@ final class DefaultMemoRepository: MemoRepository {
         var updatedCount = 0
         var skippedCount = 0
 
-        for memo in memos {
-            if let entity = try fetchMemoEntity(id: memo.id) {
-                guard shouldUpdate(entity: entity, with: memo) else {
-                    skippedCount += 1
-                    continue
-                }
-                apply(memo, to: entity, preserveUpdatedAt: true)
-                updatedCount += 1
-            } else {
-                let entity = MemoEntity(context: coreDataManager.context)
-                apply(memo, to: entity, preserveUpdatedAt: true)
-                insertedCount += 1
-            }
-        }
+        let context = coreDataManager.context
+        var insertedEntities = Set<MemoEntity>()
+        var updatedEntities = Set<MemoEntity>()
 
-        try coreDataManager.saveContext()
+        do {
+            for memo in memos {
+                if let entity = try fetchMemoEntity(id: memo.id) {
+                    guard shouldUpdate(entity: entity, with: memo) else {
+                        skippedCount += 1
+                        continue
+                    }
+                    if !insertedEntities.contains(entity) {
+                        updatedEntities.insert(entity)
+                    }
+                    apply(memo, to: entity, preserveUpdatedAt: true)
+                    updatedCount += 1
+                } else {
+                    let entity = MemoEntity(context: context)
+                    apply(memo, to: entity, preserveUpdatedAt: true)
+                    insertedEntities.insert(entity)
+                    insertedCount += 1
+                }
+            }
+            try coreDataManager.saveContext()
+        } catch {
+            insertedEntities.forEach { context.delete($0) }
+            updatedEntities.forEach { context.refresh($0, mergeChanges: false) }
+            throw error
+        }
         return MemoImportResult(
             insertedCount: insertedCount,
             updatedCount: updatedCount,

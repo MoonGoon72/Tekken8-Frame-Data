@@ -45,6 +45,7 @@ final class MemoViewModel: ObservableObject {
         return savedMemo
     }
 
+    /// Acknowledges each completed write. Later deletions or the list refresh can still fail.
     func delete(memos: [Memo], onDeleted: (Memo) -> Void = { _ in }) throws {
         var deletedIDs = Set<UUID>()
         do {

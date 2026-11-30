@@ -12,7 +12,7 @@ final class MemoComposeViewModel {
     private let memoViewModel: MemoViewModel
     private let analytics: AnalyticsClient
     private let draftStore: MemoDraftStore
-    private let draftID: UUID
+    private var draftID: UUID
     let restoredDraft: MemoDraft?
     private(set) var memo: Memo?
     private(set) var isEditing: Bool
@@ -100,9 +100,12 @@ final class MemoComposeViewModel {
         case .create, .update:
             var didPersist = false
             func recordPersistence(_ persistedMemo: Memo) {
+                if isEditing {
+                    draftStore.remove(id: draftID)
+                }
                 memo = persistedMemo
+                draftID = persistedMemo.id
                 didPersist = true
-                clearRestoredDraft()
                 analytics.log(.memoSaveSucceeded(mode: mode))
             }
 
@@ -123,7 +126,7 @@ final class MemoComposeViewModel {
                     )
                 }
             } catch {
-                // A refresh failure can follow a successful write.
+                // The list uses the saved memo if a post-create refresh fails.
             }
             guard didPersist else {
                 analytics.log(.memoSaveFailed(mode: mode, failureCode: .repositoryError))
@@ -151,8 +154,8 @@ final class MemoComposeViewModel {
     }
 
     private func clearRestoredDraft() {
-        if restoredDraft != nil {
-            draftStore.remove(id: draftID)
+        if let restoredDraft {
+            draftStore.remove(id: restoredDraft.id)
         }
     }
 }

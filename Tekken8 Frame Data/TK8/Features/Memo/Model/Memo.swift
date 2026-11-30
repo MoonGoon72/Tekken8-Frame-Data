@@ -27,6 +27,7 @@ struct Memo: Hashable {
         return String(body[body.index(after: prefix.upperBound)...])
     }
 
+    // Preserve the original UTF-8 encoding even for canonically equivalent text.
     func hasSameContent(title: String?, body: String?) -> Bool {
         guard let title, let body else { return false }
         return self.title.utf8.elementsEqual(title.utf8) && self.body.utf8.elementsEqual(body.utf8)

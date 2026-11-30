@@ -177,6 +177,56 @@ final class MemoAutosaveRecoveryTests: XCTestCase {
     }
 
     @MainActor
+    func test_failedAutosaveAfterFirstSaveUsesPersistedMemoID() throws {
+        let repository = MockMemoRepository()
+        let drafts = MemoDraftStore()
+        let viewModel = MemoViewModel(memoRepository: repository)
+        let composer = MemoComposeViewModel(
+            memoViewModel: viewModel, memo: nil, analytics: RecordingAnalyticsClient(), draftStore: drafts
+        )
+
+        XCTAssertEqual(composer.finishEditing(title: "Punish", body: "- jab"), .persisted)
+        let saved = try XCTUnwrap(repository.memos.first)
+        composer.beginEditing()
+        repository.updateError = CocoaError(.fileWriteOutOfSpace)
+
+        XCTAssertEqual(composer.autosave(title: "Punish", body: "- jab\n- kick"), saved.id)
+        XCTAssertEqual(drafts.drafts.map(\.id), [saved.id])
+        XCTAssertEqual(drafts.drafts.first?.memo?.id, saved.id)
+
+        let list = makeList(repository: repository, drafts: drafts, analytics: RecordingAnalyticsClient())
+        list.loadViewIfNeeded()
+        list.deleteMemos([saved])
+        XCTAssertTrue(drafts.drafts.isEmpty)
+    }
+
+    @MainActor
+    func test_regularEditClearsPreviousAutosaveDraftAfterWriteSucceeds() throws {
+        let repository = MockMemoRepository()
+        let saved = try repository.save(character: "Jin", title: "Punish", body: "Punish\n- jab", isPinned: false)
+        let drafts = MemoDraftStore()
+        drafts.retain(makeDraft(for: saved))
+        let composer = MemoComposeViewModel(
+            memoViewModel: MemoViewModel(memoRepository: repository),
+            memo: saved, analytics: RecordingAnalyticsClient(), draftStore: drafts
+        )
+
+        XCTAssertTrue(composer.togglePin(title: saved.title, body: saved.rawBody))
+        XCTAssertEqual(drafts.drafts.map(\.id), [saved.id])
+
+        composer.beginEditing()
+        repository.updateError = CocoaError(.fileWriteOutOfSpace)
+        XCTAssertEqual(composer.finishEditing(title: "Edited", body: "- kick"), .failed)
+        XCTAssertEqual(drafts.drafts.map(\.id), [saved.id])
+
+        repository.updateError = nil
+        XCTAssertEqual(composer.finishEditing(title: "Edited", body: "- kick"), .persisted)
+        XCTAssertTrue(drafts.drafts.isEmpty)
+        XCTAssertEqual(repository.memos.first?.id, saved.id)
+        XCTAssertEqual(repository.memos.first?.title, "Edited")
+    }
+
+    @MainActor
     func test_draftMenuSkipsBlankLinesWithoutChangingDraftInput() {
         let repository = MockMemoRepository()
         let drafts = MemoDraftStore()

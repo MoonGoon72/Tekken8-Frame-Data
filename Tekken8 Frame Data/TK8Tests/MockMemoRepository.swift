@@ -10,6 +10,7 @@ final class MockMemoRepository: MemoRepository {
     var memos: [Memo] = []
     var saveError: Error?
     var updateError: Error?
+    var updateTimestamp: Date?
     var deleteError: Error?
     var fetchError: Error?
 
@@ -25,11 +26,13 @@ final class MockMemoRepository: MemoRepository {
         return memos
     }
 
-    func update(memo: Memo) throws -> Bool {
+    func update(memo: Memo) throws -> Memo? {
         if let error = updateError { throw error }
-        guard let index = memos.firstIndex(where: { $0.id == memo.id }) else { return false }
-        memos[index] = memo
-        return true
+        guard let index = memos.firstIndex(where: { $0.id == memo.id }) else { return nil }
+        var savedMemo = memo
+        savedMemo.updatedAt = updateTimestamp ?? memo.updatedAt
+        memos[index] = savedMemo
+        return savedMemo
     }
 
     func delete(memo: Memo) throws {

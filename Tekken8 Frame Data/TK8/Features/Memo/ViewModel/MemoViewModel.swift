@@ -11,6 +11,7 @@ final class MemoViewModel: ObservableObject {
     private(set) var memos: [Memo] = []
     private let memoRepository: MemoRepository
     private let memoBackupCodec: MemoBackupCodec
+    private var searchKeyword = ""
 
     init(memoRepository: MemoRepository, memoBackupCodec: MemoBackupCodec = MemoBackupCodec()) {
         self.memoRepository = memoRepository
@@ -21,26 +22,27 @@ final class MemoViewModel: ObservableObject {
 
     func fetch() throws {
         memos = try memoRepository.fetchMemos()
-        filteredMemos = memos
+        applyFilter()
     }
 
     func create(character: String, title: String, body: String, isPinned: Bool, onPersisted: (Memo) -> Void = { _ in }) throws {
-        try performAndFetch {
-            let memo = try memoRepository.save(character: character, title: title, body: body, isPinned: isPinned)
-            onPersisted(memo)
+        let savedMemo = try memoRepository.save(character: character, title: title, body: body, isPinned: isPinned)
+        onPersisted(savedMemo)
+        do {
+            try fetch()
+        } catch {
+            applySavedMemo(savedMemo)
+            throw error
         }
     }
 
     @discardableResult
-    func update(memo: Memo, onPersisted: () -> Void = {}) throws -> Bool {
-        var didPersist = false
-        try performAndFetch {
-            didPersist = try memoRepository.update(memo: memo)
-            if didPersist {
-                onPersisted()
-            }
-        }
-        return didPersist
+    func update(memo: Memo, onPersisted: (Memo) -> Void = { _ in }) throws -> Memo? {
+        guard let savedMemo = try memoRepository.update(memo: memo) else { return nil }
+        onPersisted(savedMemo)
+
+        applySavedMemo(savedMemo)
+        return savedMemo
     }
 
     func delete(memos: [Memo], onDeleted: (Memo) -> Void = { _ in }) throws {
@@ -81,23 +83,33 @@ final class MemoViewModel: ObservableObject {
     // MARK: Filter method
 
     func filter(by keyword: String) {
-        if keyword.isEmpty {
-            filteredMemos = memos
-        } else {
-            filteredMemos = memos.filter {
-                $0.title.contains(keyword) || $0.body.contains(keyword)
-            }.sorted { $0.updatedAt > $1.updatedAt }
-        }
+        searchKeyword = keyword
+        applyFilter()
     }
 
     func resetFilter() {
-        filteredMemos = memos
+        filter(by: "")
     }
 
     // MARK: Private methods
 
-    private func performAndFetch(_ action: () throws -> Void) throws {
-        try action()
-        try fetch()
+    private func applyFilter() {
+        if searchKeyword.isEmpty {
+            filteredMemos = memos
+        } else {
+            filteredMemos = memos.filter {
+                $0.title.contains(searchKeyword) || $0.body.contains(searchKeyword)
+            }
+        }
+    }
+
+    private func applySavedMemo(_ savedMemo: Memo) {
+        if let index = memos.firstIndex(where: { $0.id == savedMemo.id }) {
+            memos[index] = savedMemo
+        } else {
+            memos.append(savedMemo)
+        }
+        memos.sort { $0.updatedAt > $1.updatedAt }
+        applyFilter()
     }
 }

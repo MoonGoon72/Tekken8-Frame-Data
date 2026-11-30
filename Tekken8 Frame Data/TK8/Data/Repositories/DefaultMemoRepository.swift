@@ -10,7 +10,7 @@ protocol MemoRepository {
     @discardableResult
     func save(character: String, title: String, body: String, isPinned: Bool) throws -> Memo
     func fetchMemos() throws -> [Memo]
-    func update(memo: Memo) throws -> Bool
+    func update(memo: Memo) throws -> Memo?
     func delete(memo: Memo) throws
     func upsert(memos: [Memo]) throws -> MemoImportResult
 }
@@ -87,8 +87,8 @@ final class DefaultMemoRepository: MemoRepository {
         )
     }
 
-    func update(memo: Memo) throws -> Bool {
-        guard let entity = try fetchMemoEntity(id: memo.id) else { return false }
+    func update(memo: Memo) throws -> Memo? {
+        guard let entity = try fetchMemoEntity(id: memo.id) else { return nil }
 
         // Pin만 바뀐경우 Date를 갱신하면 안됨
         if isPinOnlyChanged(from: entity, to: memo) {
@@ -106,7 +106,7 @@ final class DefaultMemoRepository: MemoRepository {
             coreDataManager.context.refresh(entity, mergeChanges: false)
             throw error
         }
-        return true
+        return makeMemo(from: entity)
     }
     
     func delete(memo: Memo) throws {

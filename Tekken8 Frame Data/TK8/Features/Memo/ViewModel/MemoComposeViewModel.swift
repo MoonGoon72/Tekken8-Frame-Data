@@ -112,7 +112,7 @@ final class MemoComposeViewModel {
                     updated.title = title
                     updated.body = storedBody
                     updated.isPinned = isPinned
-                    try memoViewModel.update(memo: updated) { recordPersistence(updated) }
+                    try memoViewModel.update(memo: updated, onPersisted: recordPersistence)
                 } else {
                     try memoViewModel.create(
                         character: characterName,

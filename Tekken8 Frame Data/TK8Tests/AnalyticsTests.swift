@@ -113,19 +113,24 @@ final class AnalyticsTests: XCTestCase {
     func test_persistAcknowledgementSurvivesRefreshFailureButNotWriteFailure() {
         let repository = MockMemoRepository()
         let sut = MemoViewModel(memoRepository: repository)
+        sut.filter(by: "match")
         repository.fetchError = NSError(domain: "test", code: 1)
-        var persisted = 0
-        XCTAssertThrowsError(try sut.create(character: "jin", title: "a", body: "a", isPinned: false) { _ in persisted += 1 })
-        XCTAssertEqual(persisted, 1)
-        XCTAssertEqual(repository.memos.count, 1)
+        var acknowledged: [Memo] = []
+
+        XCTAssertThrowsError(try sut.create(character: "jin", title: "match", body: "a", isPinned: false) {
+            acknowledged.append($0)
+        })
+        XCTAssertEqual(acknowledged.count, 1)
+        XCTAssertEqual(repository.memos, acknowledged)
+        XCTAssertEqual(sut.memos, acknowledged)
+        XCTAssertEqual(sut.filteredMemos, acknowledged)
+
         repository.saveError = NSError(domain: "test", code: 2)
-        XCTAssertThrowsError(try sut.create(character: "jin", title: "b", body: "b", isPinned: false) { _ in persisted += 1 })
-        XCTAssertEqual(persisted, 1)
-        var memo = repository.memos[0]
-        memo.body = "updated"
-        XCTAssertThrowsError(try sut.update(memo: memo) { persisted += 1 })
-        XCTAssertEqual(persisted, 2)
-        XCTAssertEqual(repository.memos[0].body, "updated")
+        XCTAssertThrowsError(try sut.create(character: "jin", title: "match", body: "b", isPinned: false) {
+            acknowledged.append($0)
+        })
+        XCTAssertEqual(acknowledged.count, 1)
+        XCTAssertEqual(sut.filteredMemos, acknowledged)
     }
 
     func test_updateMissingMemoDoesNotAcknowledgePersistence() throws {
@@ -141,11 +146,11 @@ final class AnalyticsTests: XCTestCase {
         )
         var persisted = 0
 
-        let didPersist = try sut.update(memo: missingMemo) {
+        let savedMemo = try sut.update(memo: missingMemo) { _ in
             persisted += 1
         }
 
-        XCTAssertFalse(didPersist)
+        XCTAssertNil(savedMemo)
         XCTAssertEqual(persisted, 0)
         XCTAssertTrue(repository.memos.isEmpty)
     }

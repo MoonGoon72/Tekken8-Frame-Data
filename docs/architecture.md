@@ -84,7 +84,7 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 │   │   │   ├── Onboarding/          # 버전별 온보딩 표시
 │   │   │   └── Settings/            # 버전 정보, 문의, 광고 제거 구매·복원·Apple 환불 링크
 │   │   ├── Data/
-│   │   │   ├── Repositories/        # Repository protocol/구현체, 데이터 출처 선택
+│   │   │   ├── Repositories/        # Repository protocol/구현체, 데이터 출처 선택과 프레임 캐시 정책
 │   │   │   ├── Mapping/             # DTO와 영속 모델 매핑
 │   │   │   ├── Network/             # Supabase adapter와 범용 URLSession 추상화
 │   │   │   └── Persistence/         # Core Data/UserDefaults adapter, 캐시 교체 알림
@@ -148,6 +148,7 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 | 캐릭터 목록 모드 | 사용자 선택 | UserDefaults `characterLayout` | list/grid 토글 시 갱신 |
 | 앱 테마 | 사용자 선택(최초/잘못된 저장값은 다크) | UserDefaults `app_theme` | 다크/라이트/시스템 선택 저장 성공 후 window에 즉시 적용 |
 | 광고 제거 안내 처리 여부 | 사용자 닫기/알아보기 선택 | UserDefaults `ad_removal_notice_consumed` | 명시적 액션에서만 true 저장. 구매 권한 및 온보딩 revision과 독립 |
+| 광고 제거 가격 인하 공지 처리 여부 | 사용자 닫기 또는 공지에서 구매 화면 표시 완료 | UserDefaults `ad_removal_price_notice_consumed.<캠페인 ID>` | 설치와 캠페인마다 독립적으로 저장 |
 | 온보딩 표시 버전 | 앱 상수 | UserDefaults `onboarding_shown_version` | 현재 온보딩 버전 최초 표시 후 기록 |
 | 캐릭터 이미지 | Asset Catalog 우선, 없으면 `character.image_url`의 외부 URL | `NSCache` + Caches 디렉터리 | 메모리 → 디스크 → 네트워크 순서 |
 
@@ -167,11 +168,11 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 
 ### 캐릭터 선택 화면의 광고 제거 안내
 
-`DIContainer`는 공유 `AdRemovalPurchaseService`와 `DefaultAdRemovalNoticeRepository`를 사용하는 `AdRemovalNoticeViewModel`을 캐릭터 목록에 주입한다. Repository는 기존 `UserDefaultsManageable` 뒤에서 안내 처리 여부만 저장한다. ViewModel은 미처리이고 권한이 `notPurchased`인 경우만 안내 자격을 발행하며 `checking`/`unknown`/`adFree`는 제외한다.
+`DIContainer`는 공유 `AdRemovalPurchaseService`, `DefaultAdRemovalNoticeRepository`, 번들의 `AdRemovalPriceCampaign`을 사용하는 `AdRemovalNoticeViewModel`을 캐릭터 목록에 주입한다. 캐릭터 공지와 구매 ViewModel은 `AdRemovalPriceCampaignProviding`을 통해 캠페인 상태와 비교 결과를 받는다. 캠페인 구현체는 일정과 스토어별 설정을 관리하며, 통화·가격 검증과 인하율 계산은 순수 Swift 값 타입 `AdRemovalPriceComparison`이 담당한다. 이전 실행의 온보딩 완료 여부는 첫 캐릭터 화면을 조립할 때 프로세스 단위로 읽는다. Repository는 기존 `UserDefaultsManageable`을 통해 일반 안내와 캠페인별 처리 여부를 저장한다.
 
-UIKit `AdRemovalNoticeView`는 캐릭터 화면에서만 `BannerAdHost`의 선택적 accessory로 연결된다. Host는 안내 처리/구매 정책을 알지 않고, 실제 배너 로딩 성공 시에만 accessory와 배너의 공간을 함께 확보한다. 로딩 실패·화면 이탈·키보드·광고 중단은 전체 영역을 접고, 안내를 닫는 것은 배너를 유지한다. 최초 온보딩/광고 동의 흐름을 그대로 따른다.
+UIKit `AdRemovalNoticeView`는 캐릭터 화면에서만 `BannerAdHost`의 선택적 accessory로 연결된다. Host는 실제 배너 로드 성공 시 공간을 확보하고 표시 상태를 ViewController에 알린다. 로딩 실패·화면 이탈·키보드·광고 중단은 전체 영역을 접는다. 가격 공지는 온보딩을 완료한 재방문자에게 배너가 보이고, 캠페인이 활성 상태이며 StoreKit에서 미구매와 캠페인 가격이 확인됐을 때 표시한다. 캠페인 기간 중 StoreKit에서 대상 밖 스토어를 확인하면 미처리 일반 안내를 표시한다. 스토어를 확인할 수 없거나 대상 스토어의 가격이 맞지 않거나 캠페인 공지가 이미 처리된 대상 스토어에서는 안내 슬롯을 접는다.
 
-닫기 또는 알아보기에서만 처리 상태를 저장한다. 알아보기는 DI의 공통 구매 설명 화면 factory를 통해 기존 `PurchaseNoticeViewController`로 이동한다. 설정도 같은 factory를 사용하며 공유 구매 서비스가 권한을 갱신하면 광고/안내를 함께 숨긴다. 재실행/업데이트는 안내 처리 상태를 보존하며 재설치는 별도다. Analytics 이벤트 계약은 변경하지 않는다.
+가격 공지는 닫기 또는 알아보기로 진입한 구매 화면의 첫 `viewDidAppear`에서 처리한다. 단순 노출이나 실패한 화면 이동은 공지를 처리하지 않는다. 알아보기와 설정은 DI의 공통 factory로 기존 `PurchaseNoticeViewController`를 연다. 가격 공지에서 진입하면 캠페인 조건과 StoreKit 가격을 다시 확인한 뒤 비교 가격을 표시한다. 공유 구매 서비스가 광고 제거 권한을 확인하면 안내를 접는다. 캠페인 일정 설정은 [광고 제거 구매 운영과 검증](in-app-purchase.md)을 따른다.
 
 ### 1. 앱 시작과 프레임 캐시 갱신
 
@@ -185,7 +186,7 @@ Core Data는 별도 private queue 컨텍스트에서 캐릭터·기술 교체를
 
 ### 광고 제거 결제와 권한
 
-`DIContainer`가 `StoreKitAdRemovalStore`를 주입한 단일 `AdRemovalPurchaseService`를 만들고 공통 광고 서비스와 `SettingsPurchaseViewModel`에 공유한다. StoreKit SDK는 어댑터에만 있고 설정 ViewController는 UIKit binding·Apple 환불 웹페이지 열기를 담당한다. 기존 프레임 Repository·Core Data 메모 흐름은 유지한다.
+`DIContainer`가 `StoreKitAdRemovalStore`를 주입한 단일 `AdRemovalPurchaseService`를 만들고 공통 광고 서비스와 `SettingsPurchaseViewModel`에 공유한다. StoreKit 어댑터는 상품 현지 표시가, 숫자 가격, 통화 표시 형식과 스토어를 함께 반환한다. 상품 조회 앞뒤에 스토어가 바뀌면 응답을 폐기하고 스토어 변경 이벤트가 들어오면 진행 중인 가격 요청을 취소해 새로 조회한다. 설정 ViewController는 UIKit binding과 Apple 환불 경로를 담당한다.
 
 `SettingViewController`는 단일 광고 제거 행에서 UIKit `PurchaseNoticeViewController`를 push한다. 같은 `SettingsPurchaseViewModel`을 구독하는 구매 화면은 짧은 혜택 설명·1회 결제 조건·StoreKit 현지 가격의 구매 버튼을 우선 표시하고 구매 복원과 상세 안내를 보조 액션으로 제공한다. 구매자는 완료 상태를 표시하며 구매 버튼을 숨긴다. ViewModel의 `isPreparing`은 가격/권한 조회 중임을 구분하고 조회 완료 후 실패 상태에만 재확인을 제공한다.
 
@@ -220,25 +221,27 @@ Unity Ads는 AdMob 배너의 bidding 소스로만 준비한다. LevelPlay 미디
 
 ### 3. 분석 이벤트
 
-화면·사용자 액션은 ViewController/SwiftUI 필터에서 `AnalyticsClient`에 타입화된 `TK8AnalyticsEvent`를 전달한다. Firebase SDK 호출과 파라미터 변환은 `Services/Analytics/AnalyticsClient.swift`에만 둔다. 검색은 UI 갱신을 지연시키지 않고, 실제 결과 snapshot 반영 뒤 `SearchAnalyticsTracker`가 검색 시도별 로컬 UUID로 오래된 완료를 거르고 500ms 디바운스와 동일 조건 중복 제거를 적용한다. 기술 목록 표시 이벤트는 snapshot 완료와 화면 노출을 모두 확인한다. 메모 저장은 `MemoComposeViewController`가 MemoViewModel의 onPersisted 콜백으로 repository 쓰기 성공 직후 성공 이벤트를 기록하고, 빈 내용·변경 없음·repository 오류를 서로 다른 계약으로 보낸다. 저장은 실제 pop 완료 후 수행하며 목록 재조회 실패는 저장 실패로 집계하지 않는다. 상세 이벤트 목록과 지표 분모/분자는 `docs/analytics-measurement.md`를 기준으로 한다.
+화면·사용자 액션은 ViewController/SwiftUI 필터에서 `AnalyticsClient`에 타입화된 `TK8AnalyticsEvent`를 전달한다. Firebase SDK 호출과 파라미터 변환은 `Services/Analytics/AnalyticsClient.swift`에만 둔다. 검색은 UI 갱신을 지연시키지 않고, 실제 결과 snapshot 반영 뒤 `SearchAnalyticsTracker`가 검색 시도별 로컬 UUID로 오래된 완료를 거르고 500ms 디바운스와 동일 조건 중복 제거를 적용한다. 기술 목록 표시 이벤트는 snapshot 완료와 화면 노출을 모두 확인한다. 메모 저장은 완료 버튼을 누르거나 편집 화면의 pop이 완료되면 실행된다. `MemoComposeViewModel`은 `MemoViewModel`에서 쓰기 성공을 확인한 뒤 성공 이벤트를 기록하며, 빈 내용으로 종료·변경 없음·repository 오류를 별도 이벤트로 보낸다. 쓰기 이후 목록 재조회 실패는 저장 실패로 집계하지 않는다. 상세 이벤트 목록과 지표 분모/분자는 `docs/analytics-measurement.md`를 기준으로 한다.
 
 ### 4. 캐릭터 목록
 
 1. `CharacterListViewController`가 `fetchCharacters()`를 요청한다.
-2. `DefaultCharacterRepository`가 Core Data의 `CharacterEntity`를 먼저 조회한다.
-3. 캐시가 있으면 DTO를 `Character`로 바꾸어 반환한다.
-4. 캐시가 없으면 `SupabaseManager.fetchCharacter()`가 `character` 테이블을 조회하고 Core Data에 저장한다.
+2. `DefaultCharacterRepository`가 `Data/Repositories/FrameData/FrameDataCache`를 통해 Core Data를 먼저 조회한다. 캐시가 있으면 Repository가 DTO를 `Character`로 변환해 반환한다.
+3. 캐시가 비었거나 읽기에 실패하면 Repository는 현재 캐시 세대를 기록하고 `SupabaseManager.fetchCharacter()`를 호출한다.
+4. Repository가 원격 결과를 DTO로 변환해 공통 캐시 정책을 적용한다.
 5. ViewModel이 기기 언어 기준으로 정렬하고 `@Published` 상태를 갱신한다.
 6. ViewController가 Combine 구독을 통해 diffable data source snapshot을 적용한다.
 
 ### 5. 기술 목록과 필터
 
 1. 캐릭터 선택 시 `DIContainer`가 해당 캐릭터용 `MoveListViewController`와 `DefaultMoveRepository`를 만든다.
-2. Repository가 캐릭터 이름으로 `MoveEntity`를 `sortOrder` 오름차순 조회한다.
-3. 캐시가 비었으면 Supabase `move` 테이블을 `character_name`으로 필터하고 `sort_order` 순으로 가져와 Core Data에 저장한다.
+2. Repository가 `FrameDataCache`를 통해 캐릭터 이름으로 캐시를 `sortOrder` 오름차순 조회하고 DTO를 `Move`로 변환한다.
+3. 캐시가 비었으면 현재 캐시 세대를 기록하고, Supabase `move` 테이블에서 `character_name`으로 필터한 결과를 `sort_order` 순으로 가져온다. Repository가 원격 결과를 DTO로 변환해 공통 캐시 정책을 적용한다.
 4. `MoveListViewModel`이 `TranslatorEngine`으로 표시 언어에 맞는 `LocalizedMove`를 병렬 생성한다.
 5. 키워드, 섹션, 속성, 발동/가드 프레임 조건을 적용하고 섹션 및 `sortOrder` 기준으로 정렬한다.
 6. UIKit collection view가 SwiftUI `MoveCell`을 `UIHostingConfiguration`으로 렌더링한다.
+
+`DIContainer`는 캐릭터·기술 Repository에 하나의 `FrameDataCache`를 공유한다. 모듈은 응답이 도착하면 요청을 시작할 때 기록한 세대와 현재 세대를 비교한다. 세대가 바뀌었으면 Repository가 새 캐시를 읽어 반환한다. 같은 세대에서 교체가 진행 중이면 원격 결과를 반환하고 캐시 쓰기를 건너뛴다. 저장 실패 시 해당 쓰기로 추가된 캐릭터·기술을 제거하고 수정된 항목의 이전 값을 복구한 뒤 오류를 전달한다. 미저장 메모는 컨텍스트에 보존된다.
 
 ### 6. 기술 보조 영상
 
@@ -260,7 +263,7 @@ Unity Ads는 AdMob 배너의 bidding 소스로만 준비한다. LevelPlay 미디
 
 ### 8. 메모와 백업
 
-메모는 원격 서버를 사용하지 않는다. `MemoViewModel`이 `DefaultMemoRepository`를 통해 `MemoEntity`를 직접 CRUD하며 최신 수정일 순으로 읽는다. export는 전체 메모를 앱 전용 JSON 문서(`.tk8memos`)로 인코딩하고, import는 UUID가 같은 메모 중 가져온 `updatedAt`이 더 최신인 항목만 갱신한다.
+메모는 원격 서버를 사용하지 않는다. `MemoViewModel`은 `MemoRepository`를 통해 메모를 CRUD하고 최신 수정일 순으로 읽으며, `DefaultMemoRepository`가 `MemoEntity`로 매핑한다. 상세 화면의 `MemoComposeViewModel`은 읽기·편집 상태와 저장 결과를 관리한다. UIKit 상세 화면은 완료 시 쓰기 성공을 확인하고 읽기 모드로 전환하며, 부모 navigation controller에서 실제로 제거될 때 편집 중인 변경을 한 번 저장한다. 뒤로 가기 자동 저장이 실패하면 `MemoComposeViewModel`이 제목·본문 원문·캐릭터·고정 상태를 `MemoDraftStore`에 메모별로 보관한다. `DIContainer`가 장면 수명 동안 같은 저장소를 주입하므로 목록을 다시 만들어도 목록의 알림 또는 임시 메모 메뉴에서 입력을 복원할 수 있다. 기존 메모의 목록 행은 저장된 내용을 읽기 모드로 열고 임시 입력은 기존 UUID로 재시도한다. 최초 저장 이후의 실패 초안은 저장된 메모의 UUID로 관리한다. 편집 저장이나 해당 메모 삭제가 영속 저장소에서 성공하면 관련 임시 메모를 정리한다. 새 메모 저장 뒤 목록 조회가 실패하면 저장소가 반환한 메모를 목록에 반영한다. 메모 수정이 성공하면 저장소가 실제 수정 시각을 포함한 메모를 반환한다. 목록 ViewModel은 UUID로 해당 항목을 반영하고 수정 시각과 활성 검색 조건으로 목록을 다시 구성한다. 고정 상태만 변경할 때는 수정 시각을 유지한다. Markdown 서식은 읽기 화면에서만 적용한다. export는 전체 메모를 앱 전용 JSON 문서(`.tk8memos`)로 인코딩하고, import는 UUID가 같은 메모 중 가져온 `updatedAt`이 더 최신인 항목만 갱신한다. 가져오기에 실패하면 해당 작업의 삽입과 수정을 취소한다.
 
 ### 9. 프레임 데이터 운영 흐름
 
@@ -290,6 +293,7 @@ frame_data_version 증가
 ## 테스트와 검증 경계
 
 - `TK8Tests`: 모델 decoding/hash, command tokenization, 한/영 번역, 기술 필터, move-video URL 인코딩·매핑·늦은 metadata 응답, 영상 URL 취소/재시도·비활성화·player 유지·상세 작은 화면/Dynamic Type 레이아웃, 메모 CRUD와 백업 merge, StoreKit 광고 제거 권한·구매/복원/환불·광고 차단, Analytics 이벤트 계약·검색 디바운스·저장 판정, 배너 및 하단 네이티브 광고 정책·실패·늦은 SDK 응답·SDK 노출 중복 제거·작은 화면 레이아웃을 검증한다.
+- `TK8UITests`: 시뮬레이터의 Debug 앱에서 메모 자동 저장 실패를 재현한다. 첫 쓰기를 거절하는 메모 저장소를 테스트 실행 인자로 주입하고 UIKit 알림의 실제 버튼 탭, 목록 복귀, 임시 메모 재진입을 확인한다. 실행에는 `TK8UITests` 공유 scheme을 사용한다.
 - `SupabaseAPITests`: `Character.swift`, `Move.swift`, `SupabaseManageable.swift`, 버전 모델을 테스트 target의 파일 동기화 예외로 직접 포함하고 mock을 사용해 Supabase adapter 경계를 검증한다. 앱 모듈 import에 의존하지 않아 앱의 Firebase/기타 패키지 의존성이 경계 테스트에 전파되지 않는다.
 - CI의 `swift.yml`은 SPM 의존성을 해석하고 `Tekken8 Frame Data` scheme을 Simulator 대상으로 clean build한다. 현재 workflow에는 테스트 실행 단계가 별도로 없다.
 - Xcode Cloud release workflow는 `main` 변경 시 Archive한다. `ci_scripts/ci_post_clone.sh`가 `CI_PRIMARY_REPOSITORY_PATH`의 실제 checkout 위치를 기준으로 workflow의 secret 환경변수 `API_KEY`, `SUPABASE_URL`를 추적되지 않는 `TK8/Secrets.xcconfig`에 원자적으로 기록한 뒤 Archive가 진행된다. 둘 중 하나라도 누락되면 스크립트가 실패해 잘못된 설정의 배포를 막는다. 기존 설정 파일이 있어도 최종 권한은 `600`으로 강제한다. `API_KEY`는 `sb_publishable_` key 또는 `role=anon` legacy JWT만 허용하며, secret/service-role key는 사용하지 않는다. Firebase Analytics 초기화에 필요한 `TK8/GoogleService-Info.plist`는 `FIREBASE_GOOGLE_SERVICE_INFO_PLIST_BASE64` secret environment variable을 post-clone 단계에서 Base64 복원한다. 복원 파일은 plist 문법과 `BUNDLE_ID=com.moongoon.TK8`을 검증하고 권한 `600`으로 원자적으로 교체한다. 따라서 Firebase configuration은 Git에 추적하지 않는다.

@@ -1,0 +1,18 @@
+{
+  "id": "ad-removal-price-reduction-1",
+  "enabled": false,
+  "startsAt": null,
+  "endsAt": null,
+  "storefronts": {
+    "KOR": {
+      "currencyCode": "KRW",
+      "previous": 4400,
+      "current": 3300
+    },
+    "USA": {
+      "currencyCode": "USD",
+      "previous": 2.99,
+      "current": 2.29
+    }
+  }
+}

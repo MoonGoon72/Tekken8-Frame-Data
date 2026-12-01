@@ -26,6 +26,7 @@ final class CharacterListViewController: BaseViewController {
     private let onboardingDefaults: UserDefaults
     private var isPresentingOnboarding = false
     private let adRemovalNoticeViewModel: AdRemovalNoticeViewModel?
+    private let makePurchaseNotice: (AdRemovalNoticeViewModel.Notice) -> PurchaseNoticeViewController
     private(set) lazy var adRemovalNoticeView = AdRemovalNoticeView(
         onLearnMore: { [weak self] in self?.showAdRemovalInformation() },
         onClose: { [weak self] in self?.adRemovalNoticeViewModel?.consume() }
@@ -46,7 +47,8 @@ final class CharacterListViewController: BaseViewController {
         preference: CharacterLayoutPreference,
         analytics: AnalyticsClient,
         onboardingDefaults: UserDefaults = .standard,
-        adRemovalNoticeViewModel: AdRemovalNoticeViewModel? = nil
+        adRemovalNoticeViewModel: AdRemovalNoticeViewModel? = nil,
+        makePurchaseNotice: ((AdRemovalNoticeViewModel.Notice) -> PurchaseNoticeViewController)? = nil
     ) {
         characterCollectionView = CharacterCollectionView()
         characterListViewModel = viewModel
@@ -58,6 +60,9 @@ final class CharacterListViewController: BaseViewController {
         self.analytics = analytics
         self.onboardingDefaults = onboardingDefaults
         self.adRemovalNoticeViewModel = adRemovalNoticeViewModel
+        self.makePurchaseNotice = makePurchaseNotice ?? { notice in
+            container.makePurchaseNoticeViewController(from: notice)
+        }
         searchAnalyticsTracker = SearchAnalyticsTracker(
             scope: .characterList,
             analytics: analytics
@@ -162,11 +167,17 @@ final class CharacterListViewController: BaseViewController {
     }
 
     private func showAdRemovalInformation() {
-        guard adRemovalNoticeViewModel?.isEligible == true,
+        guard let model = adRemovalNoticeViewModel, let notice = model.notice,
               let navigationController, navigationController.topViewController === self,
-              presentedViewController == nil else { return }
-        let purchaseNotice = container.makePurchaseNoticeViewController()
-        adRemovalNoticeViewModel?.consume()
+              !isPresentingOnboarding, presentedViewController == nil else { return }
+        if case .priceReduction = notice, viewIfLoaded?.window == nil { return }
+        let purchaseNotice = makePurchaseNotice(notice)
+        switch notice {
+        case .general:
+            model.consume(notice)
+        case .priceReduction:
+            purchaseNotice.onFirstAppearance = { model.consume(notice) }
+        }
         navigationController.pushViewController(purchaseNotice, animated: true)
     }
 
@@ -217,9 +228,10 @@ final class CharacterListViewController: BaseViewController {
         super.bindViewModel()
 
         adRemovalNoticeView.isHidden = true
-        adRemovalNoticeViewModel?.$isEligible.removeDuplicates().sink { [weak self] eligible in
+        adRemovalNoticeViewModel?.$notice.sink { [weak self] notice in
             guard let self else { return }
-            self.adRemovalNoticeView.isHidden = !eligible
+            if let notice { self.adRemovalNoticeView.display(notice) }
+            self.adRemovalNoticeView.isHidden = notice == nil
             self.viewIfLoaded?.setNeedsLayout()
         }.store(in: &subscriptionSet)
         
@@ -236,6 +248,10 @@ final class CharacterListViewController: BaseViewController {
                 self?.reconfigureCharacters(with: images)
             }
             .store(in: &subscriptionSet)
+    }
+
+    func setAdRemovalBannerVisible(_ isVisible: Bool) {
+        adRemovalNoticeViewModel?.setBannerVisible(isVisible && !isPresentingOnboarding && presentedViewController == nil)
     }
     
     private func fetchCharacters() {

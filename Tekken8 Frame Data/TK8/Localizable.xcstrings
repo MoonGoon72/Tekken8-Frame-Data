@@ -1529,6 +1529,50 @@
         }
       }
     },
+    "Ad-free frame data" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "광고 없이 기술표 보기"
+          }
+        }
+      }
+    },
+    "%1$@ · %2$lld%% lower" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$lld%% 인하"
+          }
+        }
+      }
+    },
+    "Previously %1$@ · Now %2$@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 %1$@ · 현재 %2$@"
+          }
+        }
+      }
+    },
+    "Close ad removal price notice" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "광고 제거 가격 안내 닫기"
+          }
+        }
+      }
+    },
     "Close" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1593,6 +1637,38 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "데미지"
+          }
+        }
+      }
+    },
+    "Could not save memo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not save memo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모를 저장하지 못했습니다"
+          }
+        }
+      }
+    },
+    "Enter a memo title or body" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enter a memo title or body"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모 제목 또는 본문을 입력하세요"
           }
         }
       }
@@ -2093,6 +2169,22 @@
         }
       }
     },
+    "Memo Drafts" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memo Drafts"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "임시 메모"
+          }
+        }
+      }
+    },
     "MEMOS" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2552,6 +2644,22 @@
         }
       }
     },
+    "Return to Editing" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Return to Editing"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "편집으로 돌아가기"
+          }
+        }
+      }
+    },
     "Search" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2888,6 +2996,22 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "앱 버전"
+          }
+        }
+      }
+    },
+    "Untitled Memo" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Untitled Memo"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "제목 없는 메모"
           }
         }
       }

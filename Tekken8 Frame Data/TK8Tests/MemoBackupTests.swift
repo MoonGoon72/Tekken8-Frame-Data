@@ -72,6 +72,26 @@ extension MemoRepositoryTests {
         XCTAssertEqual(fetched, [memo])
     }
 
+    func test_failedImportDoesNotLeakInsertsOrUpdatesIntoLaterSave() throws {
+        let original = try sut.save(character: "Jin", title: "Local", body: "Original", isPinned: false)
+        var replacement = original
+        replacement.title = "Imported update"
+        replacement.updatedAt = original.updatedAt.addingTimeInterval(10)
+        var newMemo = Memo(id: UUID(), characterName: "Jin", title: "Imported insert",
+                           body: "Uncommitted", isPinned: false, updatedAt: replacement.updatedAt)
+        let initialNewMemo = newMemo
+        newMemo.updatedAt = newMemo.updatedAt.addingTimeInterval(10)
+        newMemo.isPinned = true
+
+        coreDataManager.saveError = CocoaError(.fileWriteOutOfSpace)
+        XCTAssertThrowsError(try sut.upsert(memos: [replacement, initialNewMemo, newMemo]))
+        XCTAssertEqual(try sut.fetchMemos(), [original])
+
+        coreDataManager.saveError = nil
+        let other = try sut.save(character: "Jin", title: "Later save", body: "Keep", isPinned: false)
+        XCTAssertEqual(Set(try sut.fetchMemos()), [original, other])
+    }
+
     func test_upsert_빈_배열이면_모든_카운트가_0임() throws {
         let result = try sut.upsert(memos: [])
         let fetched = try sut.fetchMemos()

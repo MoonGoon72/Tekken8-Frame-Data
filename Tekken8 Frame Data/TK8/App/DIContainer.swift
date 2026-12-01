@@ -8,12 +8,16 @@
 import UIKit
 
 final class DIContainer {
+    private static let hasCompletedOnboardingBeforeLaunch = OnboardingManager.hasCompletedOnboarding()
+    private let frameDataCache: FrameDataCache
     private let coreDataManager: CoreDataManageable
     private let supabaseManager: SupabaseManageable
     private let userDefaultsManager: UserDefaultsManageable
     private let preference: CharacterLayoutPreference
     private let analytics: AnalyticsClient
+    @MainActor private lazy var memoDraftStore = MemoDraftStore()
     @MainActor private lazy var purchases = AdRemovalPurchaseService(store: StoreKitAdRemovalStore())
+    @MainActor private lazy var adRemovalPriceCampaign = AdRemovalPriceCampaign.load()
     @MainActor private lazy var ads = BannerAdService(purchases: purchases)
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
 
@@ -33,14 +37,21 @@ final class DIContainer {
             appearance: appearance), placement: .settings)
     }
 
-    @MainActor func makePurchaseNoticeViewController(viewModel: SettingsPurchaseViewModel? = nil) -> PurchaseNoticeViewController {
-        PurchaseNoticeViewController(viewModel: viewModel ?? SettingsPurchaseViewModel(purchases: purchases)) { presenter in
+    @MainActor func makePurchaseNoticeViewController(
+        viewModel: SettingsPurchaseViewModel? = nil,
+        from notice: AdRemovalNoticeViewModel.Notice? = nil
+    ) -> PurchaseNoticeViewController {
+        let campaign: AdRemovalPriceCampaign? = if case .priceReduction? = notice { adRemovalPriceCampaign } else { nil }
+        let model = viewModel ?? SettingsPurchaseViewModel(purchases: purchases, priceCampaign: campaign)
+        return PurchaseNoticeViewController(viewModel: model) { presenter in
             SettingViewController.openSupportPage(from: presenter)
         }
     }
 
     init(analytics: AnalyticsClient? = nil) {
-        coreDataManager = CoreDataManager()
+        let coreDataManager = CoreDataManager()
+        self.coreDataManager = coreDataManager
+        frameDataCache = FrameDataCache(coreData: coreDataManager)
         supabaseManager = SupabaseManager()
         userDefaultsManager = UserDefaultsManager()
         preference = CharacterLayoutPreference(manager: userDefaultsManager)
@@ -49,10 +60,15 @@ final class DIContainer {
     }
     
     @MainActor func makeCharacterListViewController() -> CharacterListViewController {
-        let repository = DefaultCharacterRepository(manager: supabaseManager, coreData: coreDataManager)
+        let repository = DefaultCharacterRepository(
+            manager: supabaseManager,
+            cache: frameDataCache
+        )
         let viewModel = CharacterListViewModel(characterRepository: repository)
         let noticeModel = AdRemovalNoticeViewModel(purchases: purchases,
-            repository: DefaultAdRemovalNoticeRepository(manager: userDefaultsManager))
+            repository: DefaultAdRemovalNoticeRepository(manager: userDefaultsManager),
+            priceCampaign: adRemovalPriceCampaign,
+            hasCompletedOnboardingBeforeLaunch: Self.hasCompletedOnboardingBeforeLaunch)
         let controller = CharacterListViewController(
             characterListViewModel: viewModel,
             container: self,
@@ -61,12 +77,13 @@ final class DIContainer {
             adRemovalNoticeViewModel: noticeModel
         )
         controller.bannerAdHost = BannerAdHost(service: ads, placement: .characterList,
-            analytics: analytics, accessoryView: controller.adRemovalNoticeView)
+            analytics: analytics, accessoryView: controller.adRemovalNoticeView,
+            onVisibilityChange: { [weak controller] in controller?.setAdRemovalBannerVisible($0) })
         return controller
     }
     
     @MainActor func makeMoveListViewController(character: Character) -> MoveListViewController {
-        let repository = DefaultMoveRepository(manager: supabaseManager, coreData: coreDataManager)
+        let repository = DefaultMoveRepository(manager: supabaseManager, cache: frameDataCache)
         let moveVideoRepository = DefaultMoveVideoRepository(
             dataSource: supabaseManager,
             urlBuilder: ConfiguredMoveVideoURLBuilder()
@@ -95,30 +112,55 @@ final class DIContainer {
 
     @MainActor func makeMemoListViewController(characterListViewModel: any CharacterSelectable) -> MemoListViewController {
         let repository = DefaultMemoRepository(coreDataManager: coreDataManager)
-        let viewModel = MemoViewModel(memoRepository: repository)
+        let controller = makeMemoListViewController(characterListViewModel: characterListViewModel, repository: repository)
+        return withBottomAd(controller, placement: .memoList)
+    }
 
-        return withBottomAd(MemoListViewController(
+    @MainActor private func makeMemoListViewController(
+        characterListViewModel: any CharacterSelectable,
+        repository: MemoRepository
+    ) -> MemoListViewController {
+        let viewModel = MemoViewModel(memoRepository: repository)
+        return MemoListViewController(
             viewModel: viewModel,
             characterListViewModel: characterListViewModel,
-            analytics: analytics
-        ) { memo in
-                self.makeMemoComposeViewController(
-                    memoViewModel: viewModel,
-                    characterListViewModel: characterListViewModel,
-                    memo: memo
-                )
-            }, placement: .memoList)
+            analytics: analytics,
+            draftStore: memoDraftStore
+        ) { memo, draft in
+            self.makeMemoComposeViewController(
+                memoViewModel: viewModel,
+                characterListViewModel: characterListViewModel,
+                memo: memo,
+                draft: draft
+            )
+        }
     }
+
+    #if DEBUG && targetEnvironment(simulator)
+    @MainActor func makeMemoAutosaveUITestViewController() -> MemoListViewController {
+        let characters = DefaultCharacterRepository(manager: supabaseManager, cache: frameDataCache)
+        return makeMemoListViewController(
+            characterListViewModel: CharacterListViewModel(characterRepository: characters),
+            repository: MemoAutosaveUITestRepository()
+        )
+    }
+    #endif
 
     @MainActor func makeMemoComposeViewController(
         memoViewModel: MemoViewModel,
         characterListViewModel: any CharacterSelectable,
-        memo: Memo?
+        memo: Memo?,
+        draft: MemoDraft?
     ) -> MemoComposeViewController {
         MemoComposeViewController(
-            memoViewModel: memoViewModel,
+            composeViewModel: MemoComposeViewModel(
+                memoViewModel: memoViewModel,
+                memo: memo,
+                analytics: analytics,
+                draft: draft,
+                draftStore: memoDraftStore
+            ),
             characterListViewModel: characterListViewModel,
-            memo: memo,
             analytics: analytics,
             makeCharacterSelectViewController: { self.makeCharacterSelectViewController(viewModel: characterListViewModel)
             }

@@ -7,9 +7,10 @@ import CoreData
 
 protocol MemoRepository {
     // CRUD
-    func save(character: String, title: String, body: String, isPinned: Bool) throws
+    @discardableResult
+    func save(character: String, title: String, body: String, isPinned: Bool) throws -> Memo
     func fetchMemos() throws -> [Memo]
-    func update(memo: Memo) throws -> Bool
+    func update(memo: Memo) throws -> Memo?
     func delete(memo: Memo) throws
     func upsert(memos: [Memo]) throws -> MemoImportResult
 }
@@ -21,7 +22,8 @@ final class DefaultMemoRepository: MemoRepository {
         self.coreDataManager = coreDataManager
     }
 
-    func save(character: String, title: String, body: String, isPinned: Bool) throws {
+    @discardableResult
+    func save(character: String, title: String, body: String, isPinned: Bool) throws -> Memo {
         let context = coreDataManager.context
         let entity = MemoEntity(context: context)
         entity.id = UUID()
@@ -30,7 +32,13 @@ final class DefaultMemoRepository: MemoRepository {
         entity.body = body
         entity.isPinned = isPinned
         entity.updatedAt = Date()
-        try coreDataManager.saveContext()
+        do {
+            try coreDataManager.saveContext()
+        } catch {
+            context.delete(entity)
+            throw error
+        }
+        return makeMemo(from: entity)
     }
 
     func upsert(memos: [Memo]) throws -> MemoImportResult {
@@ -38,22 +46,35 @@ final class DefaultMemoRepository: MemoRepository {
         var updatedCount = 0
         var skippedCount = 0
 
-        for memo in memos {
-            if let entity = try fetchMemoEntity(id: memo.id) {
-                guard shouldUpdate(entity: entity, with: memo) else {
-                    skippedCount += 1
-                    continue
-                }
-                apply(memo, to: entity, preserveUpdatedAt: true)
-                updatedCount += 1
-            } else {
-                let entity = MemoEntity(context: coreDataManager.context)
-                apply(memo, to: entity, preserveUpdatedAt: true)
-                insertedCount += 1
-            }
-        }
+        let context = coreDataManager.context
+        var insertedEntities = Set<MemoEntity>()
+        var updatedEntities = Set<MemoEntity>()
 
-        try coreDataManager.saveContext()
+        do {
+            for memo in memos {
+                if let entity = try fetchMemoEntity(id: memo.id) {
+                    guard shouldUpdate(entity: entity, with: memo) else {
+                        skippedCount += 1
+                        continue
+                    }
+                    if !insertedEntities.contains(entity) {
+                        updatedEntities.insert(entity)
+                    }
+                    apply(memo, to: entity, preserveUpdatedAt: true)
+                    updatedCount += 1
+                } else {
+                    let entity = MemoEntity(context: context)
+                    apply(memo, to: entity, preserveUpdatedAt: true)
+                    insertedEntities.insert(entity)
+                    insertedCount += 1
+                }
+            }
+            try coreDataManager.saveContext()
+        } catch {
+            insertedEntities.forEach { context.delete($0) }
+            updatedEntities.forEach { context.refresh($0, mergeChanges: false) }
+            throw error
+        }
         return MemoImportResult(
             insertedCount: insertedCount,
             updatedCount: updatedCount,
@@ -65,20 +86,22 @@ final class DefaultMemoRepository: MemoRepository {
         let request = MemoEntity.fetchRequest()
         request.sortDescriptors = [NSSortDescriptor(key: "updatedAt", ascending: false)]
         let result = try coreDataManager.fetch(request)
-        return result.map {
-            Memo(
-                id: $0.id ?? UUID(),
-                characterName: $0.characterNameEN ?? "none",
-                title: $0.title ?? "",
-                body: $0.body ?? "",
-                isPinned: $0.isPinned,
-                updatedAt: $0.updatedAt ?? Date()
-            )
-        }
+        return result.map(makeMemo(from:))
     }
-    
-    func update(memo: Memo) throws -> Bool {
-        guard let entity = try fetchMemoEntity(id: memo.id) else { return false }
+
+    private func makeMemo(from entity: MemoEntity) -> Memo {
+        Memo(
+            id: entity.id ?? UUID(),
+            characterName: entity.characterNameEN ?? "none",
+            title: entity.title ?? "",
+            body: entity.body ?? "",
+            isPinned: entity.isPinned,
+            updatedAt: entity.updatedAt ?? Date()
+        )
+    }
+
+    func update(memo: Memo) throws -> Memo? {
+        guard let entity = try fetchMemoEntity(id: memo.id) else { return nil }
 
         // Pin만 바뀐경우 Date를 갱신하면 안됨
         if isPinOnlyChanged(from: entity, to: memo) {
@@ -90,8 +113,13 @@ final class DefaultMemoRepository: MemoRepository {
             entity.isPinned = memo.isPinned
             entity.updatedAt = Date()
         }
-        try coreDataManager.saveContext()
-        return true
+        do {
+            try coreDataManager.saveContext()
+        } catch {
+            coreDataManager.context.refresh(entity, mergeChanges: false)
+            throw error
+        }
+        return makeMemo(from: entity)
     }
     
     func delete(memo: Memo) throws {
@@ -99,13 +127,17 @@ final class DefaultMemoRepository: MemoRepository {
         request.predicate = NSPredicate(format: "id == %@", memo.id as CVarArg)
         guard let willDeleteMemo = try coreDataManager.fetch(request).first else { return }
         coreDataManager.delete(willDeleteMemo)
-        try coreDataManager.saveContext()
+        do {
+            try coreDataManager.saveContext()
+        } catch {
+            coreDataManager.context.refresh(willDeleteMemo, mergeChanges: false)
+            throw error
+        }
     }
 
     private func isPinOnlyChanged(from entity: MemoEntity, to memo: Memo) -> Bool {
         return entity.characterNameEN == memo.characterName &&
-            entity.title == memo.title &&
-            entity.body == memo.body &&
+            memo.hasSameContent(title: entity.title, body: entity.body) &&
             entity.isPinned != memo.isPinned
     }
 

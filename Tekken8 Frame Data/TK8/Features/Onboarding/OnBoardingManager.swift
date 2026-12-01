@@ -16,6 +16,10 @@ enum OnboardingManager {
         return shownVersion < currentVersion
     }
 
+    static func hasCompletedOnboarding(defaults: UserDefaults = .standard) -> Bool {
+        defaults.integer(forKey: shownVersionKey) > 0
+    }
+
     static func markAsShown(defaults: UserDefaults = .standard) {
         let previousVersion = defaults.integer(forKey: shownVersionKey)
         defaults.set(max(previousVersion, currentVersion), forKey: shownVersionKey)
@@ -23,7 +27,7 @@ enum OnboardingManager {
 
     static func makeOnboardingVC(analytics: AnalyticsClient, defaults: UserDefaults = .standard) -> OnboardingViewController {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
-        let isFirstLaunch = defaults.integer(forKey: shownVersionKey) == 0
+        let isFirstLaunch = !hasCompletedOnboarding(defaults: defaults)
         var features: [OnboardingFeature] = [
             OnboardingFeature(
                 icon: "play.rectangle",

@@ -203,6 +203,36 @@ final class AdRemovalPurchaseTests: XCTestCase {
         XCTAssertEqual(store.purchaseCount, 0)
     }
 
+    func testLatePriceFromPreviousStorefrontCannotReplaceNewStorefrontPrice() async throws {
+        await prepare()
+        service.start()
+        store.productGate = true
+        let lookupResolved = expectation(description: "waiting caller receives the replacement storefront")
+        let previousLookup = Task {
+            await service.loadProduct()
+            lookupResolved.fulfill()
+        }
+        while store.productContinuation == nil { await Task.yield() }
+        let oldResponse = try XCTUnwrap(store.productContinuation)
+        XCTAssertNil(service.state.displayPrice)
+
+        store.productGate = false
+        let koreanPrice = AdRemovalProductPrice(displayPrice: "₩3,300", storefront: .init(
+            countryCode: "KOR", amount: 3300, formatStyle: .currency(code: "KRW")))
+        store.productPrice = koreanPrice
+        store.storefrontContinuation?.yield(())
+        await fulfillment(of: [lookupResolved], timeout: 2)
+        XCTAssertEqual(service.state.price, koreanPrice)
+
+        let oldPriceReturned = expectation(description: "cancelled StoreKit lookup returns its price")
+        store.onGatedPriceReturn = { oldPriceReturned.fulfill() }
+        oldResponse.resume(returning: "$2.29")
+        // The stub returns directly to the service task on the main actor.
+        await fulfillment(of: [oldPriceReturned], timeout: 2)
+        await previousLookup.value
+        XCTAssertEqual(service.state.price, koreanPrice)
+    }
+
     func testAdvertisingNeverBypassesPurchaseRightsOnRemoteOrConsentChanges() async {
         let configuration = BannerAdConfiguration(isDebug: true, isTesting: false,
             appID: BannerAdConfiguration.sampleAppID, bannerID: "", nativeID: "", localTestEnabled: true)
@@ -665,8 +695,11 @@ private final class StubAdRemovalStore: AdRemovalStore {
     var purchaseError: Error?
     var syncError: Error?
     var productError: Error?
+    var productPrice = AdRemovalProductPrice(displayPrice: "$2.99")
     var productGate = false
     var productContinuation: CheckedContinuation<String, Error>?
+    var onGatedPriceReturn: (() -> Void)?
+    var storefrontContinuation: AsyncStream<Void>.Continuation?
     var finished: [UInt64] = []
     var syncCount = 0
     var purchaseCount = 0
@@ -677,10 +710,17 @@ private final class StubAdRemovalStore: AdRemovalStore {
     var entitlementContinuation: CheckedContinuation<AdRemovalEntitlement, Never>?
     var continuation: AsyncStream<AdRemovalTransactionUpdate>.Continuation!
 
-    func loadDisplayPrice() async throws -> String {
-        if productGate { return try await withCheckedThrowingContinuation { productContinuation = $0 } }
+    func loadPrice() async throws -> AdRemovalProductPrice {
+        if productGate {
+            defer { onGatedPriceReturn?() }
+            let displayPrice = try await withCheckedThrowingContinuation { productContinuation = $0 }
+            return AdRemovalProductPrice(displayPrice: displayPrice)
+        }
         if let productError { throw productError }
-        return "$2.99"
+        return productPrice
+    }
+    func storefrontChanges() -> AsyncStream<Void> {
+        AsyncStream { storefrontContinuation = $0 }
     }
     func currentEntitlement() async -> AdRemovalEntitlement {
         if entitlementGate { return await withCheckedContinuation { entitlementContinuation = $0 } }
@@ -713,13 +753,30 @@ final class AdRemovalStoreKitTests: XCTestCase {
         session.clearTransactions()
         defer { session.clearTransactions() }
         let store = StoreKitAdRemovalStore()
-        let price = try await store.loadDisplayPrice()
-        XCTAssertFalse(price.isEmpty)
+        let price = try await store.loadPrice()
+        XCTAssertFalse(price.displayPrice.isEmpty)
+
+        let cancelledLookup = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await store.loadPrice()
+                XCTFail("An already cancelled lookup must not load a product")
+            } catch is CancellationError {
+                // The cached product must still be available to purchase below.
+            }
+        }
+        try await cancelledLookup.value
+
         let before = await store.currentEntitlement()
         XCTAssertEqual(before, .notPurchased)
-        let transaction = try await session.buyProduct(identifier: "remove_ad")
+        let result = try await store.purchase()
+        guard case .success(let transaction) = result else {
+            XCTFail("StoreKit did not complete the local purchase")
+            return
+        }
         let purchased = await waitForEntitlement(.adFree, store: store)
         XCTAssertEqual(purchased, .adFree)
+        await store.finish(transaction)
         try session.refundTransaction(identifier: UInt(transaction.id))
         let refunded = await waitForEntitlement(.notPurchased, store: store)
         XCTAssertEqual(refunded, .notPurchased)

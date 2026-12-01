@@ -34,6 +34,17 @@ StoreKit 자동 검증을 통과한 대상 비소모품 거래만 구매 증거�
 
 자동 테스트는 `TK8Tests` scheme 또는 `TK8 StoreKit Test` scheme의 Test(⌘U)로 실행한다. 두 scheme 모두 `TK8Tests` 전체를 실행하며, `TK8 StoreKit Test`의 Run(⌘R)은 `AdRemoval.storekit`을 사용해 앱에서 직접 구매·복원을 확인하는 용도다. Testables 연결 자체가 Run의 수동 결제 흐름이나 Sandbox/TestFlight 검증을 대체하지 않는다. `AdRemovalPurchaseTests`는 상태·경쟁·광고 차단을, `AdRemovalStoreKitTests`는 SKTestSession의 실제 로컬 거래·환불을, `NativePurchaseAdTests`는 네이티브 prepare 대기 요청과 재개를 확인한다. `AdRemoval.storekit`은 테스트 fixture이며 앱에 포함돼 있어도 일반/Release StoreKit 거래를 대체하지 않는다.
 
+## 가격 인하 공지 설정
+
+`TK8/Services/Purchases/AdRemovalPriceCampaign.json`은 앱에 포함하는 가격 공지 설정이다. 초기 설정은 비활성이고 공지 기간은 미정이다. 공지를 포함할 빌드에서 App Store Connect의 실제 고객 가격을 스토어별로 확인한 뒤 `enabled`와 ISO 8601 `startsAt`, `endsAt`을 설정한다. 시작 시각부터 종료 시각 전까지 공지가 활성화된다. 초기 기간은 14일을 기준으로 운영 시 확정한다.
+
+| App Store | 통화 | 이전가 | 적용 확인 대상 | 반올림한 인하율 |
+|---|---|---:|---:|---:|
+| 대한민국 (`KOR`) | KRW | ₩4,400 | ₩3,300 | 25% |
+| 미국 (`USA`) | USD | $2.99 | $2.29 | 23% |
+
+스토어별 이전가와 새 가격은 `storefronts`에서 관리한다. StoreKit의 현재 스토어, 통화, 숫자 가격이 모두 일치해야 공지와 비교 가격을 표시한다. 구매 버튼은 StoreKit 현지 표시가를 사용한다. 새 공지는 별도 ID를 사용하고, 같은 공지의 일정이나 가격을 정정할 때는 ID를 유지한다. 공지의 종료 시각은 앱에서 안내하는 기간에 적용된다.
+
 ## Sandbox/TestFlight와 제출 전 확인
 
 - 일반 앱 scheme에서 로컬 StoreKit configuration을 끄고 실기기 Sandbox 계정 또는 TestFlight로 실제 상품 조회·구매를 확인한다.

@@ -14,7 +14,9 @@ final class PurchaseNoticeViewController: UIViewController {
     private let headline = PurchaseScreenLayout.label("Focus on moves, without ads.", style: .title2)
     private let summary = PurchaseScreenLayout.label("Remove banner ads and ads in the move list.", style: .subheadline, secondary: true)
     private let paymentNote = PurchaseScreenLayout.label("One-time purchase. No automatic renewal.", style: .footnote, secondary: true)
+    private let priceComparisonLabel = PurchaseScreenLayout.label("", style: .subheadline, secondary: true)
     private let icon = UIImageView()
+    var onFirstAppearance: (() -> Void)?
 
     init(viewModel: SettingsPurchaseViewModel, contact: @escaping (UIViewController) -> Void) {
         self.viewModel = viewModel
@@ -34,6 +36,10 @@ final class PurchaseNoticeViewController: UIViewController {
         statusLabel.accessibilityTraits.insert(.updatesFrequently)
         statusLabel.accessibilityIdentifier = "ad_removal_status"
         stack.addArrangedSubview(statusLabel)
+        priceComparisonLabel.textAlignment = .center
+        priceComparisonLabel.accessibilityIdentifier = "ad_removal_price_comparison"
+        priceComparisonLabel.isAccessibilityElement = true
+        stack.addArrangedSubview(priceComparisonLabel)
         PurchaseScreenLayout.configure(purchaseButton, title: "Ad removal", identifier: "ad_removal_buy", primary: true) { [weak self] in
             guard let self, self.viewModel.canPurchase else { return }
             Task { await self.viewModel.buy() }
@@ -70,16 +76,37 @@ final class PurchaseNoticeViewController: UIViewController {
         viewModel.$isPreparing.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.updateState() }
         }.store(in: &subscriptions)
+        viewModel.$priceComparison.sink { [weak self] comparison in
+            self?.updatePriceComparison(comparison)
+        }.store(in: &subscriptions)
         viewModel.$message.compactMap { $0 }.sink { [weak self] _ in
             DispatchQueue.main.async { self?.presentPendingPurchaseMessage() }
         }.store(in: &subscriptions)
         updateState()
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        viewModel.requireFreshPrice()
+        updateState()
+    }
+
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        if navigationController?.topViewController === self, viewIfLoaded?.window != nil {
+            let didAppear = onFirstAppearance
+            onFirstAppearance = nil
+            didAppear?()
+        }
         presentPendingPurchaseMessage()
         Task { await viewModel.prepare() }
+    }
+
+    private func updatePriceComparison(_ comparison: AdRemovalPriceComparison?) {
+        priceComparisonLabel.text = comparison.map {
+            String(format: "Previously %1$@ · Now %2$@".localized(), $0.previousDisplayPrice, $0.currentDisplayPrice)
+        }
+        priceComparisonLabel.isHidden = comparison == nil
     }
 
     private func makeBenefitCard() -> UIView {
@@ -110,6 +137,7 @@ final class PurchaseNoticeViewController: UIViewController {
 
     private func updateState() {
         let state = viewModel.state
+        let displayPrice = viewModel.displayPrice
         let purchased = state.entitlement == .adFree
         headline.text = (purchased ? "Ads removed" : "Focus on moves, without ads.").localized()
         summary.text = (purchased ? "Banner and move list ads have been removed." : "Remove banner ads and ads in the move list.").localized()
@@ -117,9 +145,8 @@ final class PurchaseNoticeViewController: UIViewController {
         icon.tintColor = purchased ? .systemGreen : .tkRed
         paymentNote.isHidden = purchased
         statusLabel.text = viewModel.purchaseDetail
-        statusLabel.isHidden = (purchased && state.operation != .restoring) || (!viewModel.isPreparing && state.entitlement == .notPurchased &&
-            state.displayPrice != nil && !state.isBusy && !state.pending)
-        purchaseButton.configuration?.title = state.displayPrice.map {
+        statusLabel.isHidden = (purchased && state.operation != .restoring) || viewModel.canPurchase
+        purchaseButton.configuration?.title = displayPrice.map {
             String(format: "Remove ads for %@".localized(), $0)
         } ?? (viewModel.isPreparing || state.entitlement == .checking ? "Loading price…" : "Ad removal").localized()
         purchaseButton.isEnabled = viewModel.canPurchase

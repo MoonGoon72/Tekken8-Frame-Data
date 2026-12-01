@@ -8,6 +8,7 @@
 import UIKit
 
 final class DIContainer {
+    private static let hasCompletedOnboardingBeforeLaunch = OnboardingManager.hasCompletedOnboarding()
     private let frameDataCache: FrameDataCache
     private let coreDataManager: CoreDataManageable
     private let supabaseManager: SupabaseManageable
@@ -16,6 +17,7 @@ final class DIContainer {
     private let analytics: AnalyticsClient
     @MainActor private lazy var memoDraftStore = MemoDraftStore()
     @MainActor private lazy var purchases = AdRemovalPurchaseService(store: StoreKitAdRemovalStore())
+    @MainActor private lazy var adRemovalPriceCampaign = AdRemovalPriceCampaign.load()
     @MainActor private lazy var ads = BannerAdService(purchases: purchases)
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
 
@@ -35,8 +37,13 @@ final class DIContainer {
             appearance: appearance), placement: .settings)
     }
 
-    @MainActor func makePurchaseNoticeViewController(viewModel: SettingsPurchaseViewModel? = nil) -> PurchaseNoticeViewController {
-        PurchaseNoticeViewController(viewModel: viewModel ?? SettingsPurchaseViewModel(purchases: purchases)) { presenter in
+    @MainActor func makePurchaseNoticeViewController(
+        viewModel: SettingsPurchaseViewModel? = nil,
+        from notice: AdRemovalNoticeViewModel.Notice? = nil
+    ) -> PurchaseNoticeViewController {
+        let campaign: AdRemovalPriceCampaign? = if case .priceReduction? = notice { adRemovalPriceCampaign } else { nil }
+        let model = viewModel ?? SettingsPurchaseViewModel(purchases: purchases, priceCampaign: campaign)
+        return PurchaseNoticeViewController(viewModel: model) { presenter in
             SettingViewController.openSupportPage(from: presenter)
         }
     }
@@ -59,7 +66,9 @@ final class DIContainer {
         )
         let viewModel = CharacterListViewModel(characterRepository: repository)
         let noticeModel = AdRemovalNoticeViewModel(purchases: purchases,
-            repository: DefaultAdRemovalNoticeRepository(manager: userDefaultsManager))
+            repository: DefaultAdRemovalNoticeRepository(manager: userDefaultsManager),
+            priceCampaign: adRemovalPriceCampaign,
+            hasCompletedOnboardingBeforeLaunch: Self.hasCompletedOnboardingBeforeLaunch)
         let controller = CharacterListViewController(
             characterListViewModel: viewModel,
             container: self,
@@ -68,7 +77,8 @@ final class DIContainer {
             adRemovalNoticeViewModel: noticeModel
         )
         controller.bannerAdHost = BannerAdHost(service: ads, placement: .characterList,
-            analytics: analytics, accessoryView: controller.adRemovalNoticeView)
+            analytics: analytics, accessoryView: controller.adRemovalNoticeView,
+            onVisibilityChange: { [weak controller] in controller?.setAdRemovalBannerVisible($0) })
         return controller
     }
     

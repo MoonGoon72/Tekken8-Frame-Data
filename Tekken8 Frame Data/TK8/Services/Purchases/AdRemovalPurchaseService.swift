@@ -8,14 +8,36 @@ enum AdRemovalEntitlement: Equatable {
     var allowsAds: Bool { self == .notPurchased || self == .unknown }
 }
 
+struct AdRemovalProductPrice: Equatable {
+    struct StorefrontPrice: Equatable {
+        let countryCode: String
+        let amount: Decimal
+        let formatStyle: Decimal.FormatStyle.Currency
+    }
+
+    let displayPrice: String
+    var storefront: StorefrontPrice?
+}
+
 struct AdRemovalPurchaseState: Equatable {
     enum Operation { case idle, purchasing, restoring }
+    enum ProductStatus: Equatable {
+        case unavailable, loading, available(AdRemovalProductPrice)
+    }
+
     var entitlement: AdRemovalEntitlement = .checking
-    var displayPrice: String?
+    var isCheckingEntitlement = false
+    var product: ProductStatus = .unavailable
     var operation: Operation = .idle
     var verificationFailure: AdRemovalVerificationFailure?
     var pending = false
     var isBusy: Bool { operation != .idle }
+    var price: AdRemovalProductPrice? {
+        guard case .available(let price) = product else { return nil }
+        return price
+    }
+    var displayPrice: String? { price?.displayPrice }
+    var isConfirmedNotPurchased: Bool { entitlement == .notPurchased && !isCheckingEntitlement }
 }
 
 struct AdRemovalTransaction: Equatable {
@@ -45,7 +67,8 @@ enum AdRemovalActionResult: Equatable {
 protocol AdRemovalStore: AnyObject {
     var verificationFailure: AdRemovalVerificationFailure? { get }
     func finishVerifiedTransactions() async
-    func loadDisplayPrice() async throws -> String
+    func loadPrice() async throws -> AdRemovalProductPrice
+    func storefrontChanges() -> AsyncStream<Void>
     func currentEntitlement() async -> AdRemovalEntitlement
     func purchase() async throws -> AdRemovalPurchaseResult
     func sync() async throws
@@ -56,6 +79,7 @@ protocol AdRemovalStore: AnyObject {
 extension AdRemovalStore {
     var verificationFailure: AdRemovalVerificationFailure? { nil }
     func finishVerifiedTransactions() async {}
+    func storefrontChanges() -> AsyncStream<Void> { AsyncStream { $0.finish() } }
 }
 
 @MainActor
@@ -78,10 +102,12 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
 
     private let store: any AdRemovalStore
     private var listener: Task<Void, Never>?
+    private var storefrontListener: Task<Void, Never>?
     private var foreground: AnyCancellable?
     private var refreshTask: Task<Void, Never>?
     private var refreshGeneration = 0
     private var productTask: Task<Void, Never>?
+    private var hasRequestedProduct = false
 
     init(store: any AdRemovalStore, startsAutomatically: Bool = true) {
         self.store = store
@@ -90,7 +116,9 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
 
     deinit {
         listener?.cancel()
+        storefrontListener?.cancel()
         refreshTask?.cancel()
+        productTask?.cancel()
     }
 
     func start() {
@@ -102,8 +130,19 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
                 await self?.handle(update)
             }
         }
+        let storefrontChanges = store.storefrontChanges()
+        storefrontListener = Task { [weak self] in
+            for await _ in storefrontChanges {
+                guard !Task.isCancelled, let self else { return }
+                guard self.hasRequestedProduct else { continue }
+                self.productTask?.cancel()
+                self.productTask = nil
+                self.startProductLoad()
+            }
+        }
         foreground = NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)
             .sink { [weak self] _ in
+                if let self, self.hasRequestedProduct { self.startProductLoad() }
                 Task { @MainActor in await self?.refresh() }
             }
         Task { [weak self] in await self?.refresh() }
@@ -116,27 +155,42 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
         let task = Task { [weak self] in
             let entitlement = await store.currentEntitlement()
             guard !Task.isCancelled, let self, generation == self.refreshGeneration else { return }
-            self.state.entitlement = entitlement
-            self.state.verificationFailure = entitlement == .unknown ? store.verificationFailure : nil
+            var state = self.state
+            state.entitlement = entitlement
+            state.verificationFailure = entitlement == .unknown ? store.verificationFailure : nil
+            state.isCheckingEntitlement = false
+            self.state = state
             if entitlement == .adFree || entitlement == .notPurchased {
                 await store.finishVerifiedTransactions()
             }
         }
         refreshTask = task
+        state.isCheckingEntitlement = true
         await task.value
         if generation == refreshGeneration { refreshTask = nil }
     }
 
     func loadProduct() async {
-        if let productTask { await productTask.value; return }
+        startProductLoad()
+        // A storefront change can replace the task while the old StoreKit request is still returning.
+        let (completion, signal) = AsyncStream<Void>.makeStream()
+        let subscription = $state.first { $0.product != .loading }.sink { _ in signal.finish() }
+        var iterator = completion.makeAsyncIterator()
+        _ = await iterator.next()
+        subscription.cancel()
+    }
+
+    private func startProductLoad() {
+        guard productTask == nil else { return }
+        hasRequestedProduct = true
         let store = store
-        let task = Task { [weak self] in
-            do { self?.state.displayPrice = try await store.loadDisplayPrice() }
-            catch { self?.state.displayPrice = nil }
+        productTask = Task { [weak self] in
+            let price = try? await store.loadPrice()
+            guard !Task.isCancelled, let self else { return }
+            self.productTask = nil
+            self.state.product = price.map(AdRemovalPurchaseState.ProductStatus.available) ?? .unavailable
         }
-        productTask = task
-        await task.value
-        productTask = nil
+        state.product = .loading
     }
 
     func purchase() async -> AdRemovalActionResult {
@@ -151,6 +205,7 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
                 guard transaction.productID == Self.productID, !transaction.revoked else { return .failed }
                 invalidateRefresh()
                 state.entitlement = .adFree
+                state.isCheckingEntitlement = false
                 state.verificationFailure = nil
                 state.pending = false
                 // 광고 제거를 포함한 구매 권한을 먼저 적용한 뒤 거래를 종료한다.
@@ -164,6 +219,7 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
         } catch AdRemovalPurchaseError.unverified {
             invalidateRefresh()
             if state.entitlement != .adFree { state.entitlement = .unknown }
+            state.isCheckingEntitlement = false
             state.verificationFailure = store.verificationFailure
             return .verificationFailed
         } catch { return .failed }
@@ -195,6 +251,7 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
         switch update {
         case .unverified:
             if state.entitlement != .adFree { state.entitlement = .unknown }
+            state.isCheckingEntitlement = false
             state.verificationFailure = store.verificationFailure
         case .verified(let transaction):
             guard transaction.productID == Self.productID else { return }
@@ -206,6 +263,7 @@ final class AdRemovalPurchaseService: AdRemovalPurchasing {
                 // 현재 권한 조회에는 새로 승인된 거래가 아직 반영되지 않았을 수 있다.
                 // 따라서 검증된 거래 갱신을 받으면 구매 권한을 즉시 적용한다.
                 state.entitlement = .adFree
+                state.isCheckingEntitlement = false
                 state.verificationFailure = nil
             }
             await store.finish(transaction)

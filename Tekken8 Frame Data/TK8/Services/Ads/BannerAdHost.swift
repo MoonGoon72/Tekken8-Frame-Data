@@ -15,6 +15,7 @@ final class BannerAdHost: NSObject, BannerViewDelegate, ScreenAdHosting {
     private let container = UIStackView()
     private let bannerContainer = UIView()
     private let accessoryView: UIView?
+    private let onVisibilityChange: ((Bool) -> Void)?
     private var height: NSLayoutConstraint!
     private var fullContentBottom: NSLayoutConstraint!
     private var adContentBottom: NSLayoutConstraint!
@@ -25,9 +26,11 @@ final class BannerAdHost: NSObject, BannerViewDelegate, ScreenAdHosting {
     private var failedThisVisit = false
     private var preparing = false
     private var impressionRecorded = false
+    private var reportedVisible = false
 
     init(service: any BannerAdServing, placement: BannerPlacement, analytics: AnalyticsClient, contentSpacing: CGFloat = 0,
          accessoryView: UIView? = nil,
+         onVisibilityChange: ((Bool) -> Void)? = nil,
          loadAd: @escaping (BannerView) -> Void = { $0.load(AdRequestFactory.make()) },
          isApplicationActive: @escaping () -> Bool = { UIApplication.shared.applicationState == .active }) {
         self.service = service
@@ -35,6 +38,7 @@ final class BannerAdHost: NSObject, BannerViewDelegate, ScreenAdHosting {
         self.analytics = analytics
         self.contentSpacing = contentSpacing
         self.accessoryView = accessoryView
+        self.onVisibilityChange = onVisibilityChange
         self.loadAd = loadAd
         self.isApplicationActive = isApplicationActive
     }
@@ -123,6 +127,7 @@ final class BannerAdHost: NSObject, BannerViewDelegate, ScreenAdHosting {
 
     private func update() {
         guard let controller else { return }
+        defer { reportVisibility() }
         guard policy.enabled, policy.visible, !policy.keyboardVisible, !policy.editing,
               isApplicationActive() else {
             removeBanner()
@@ -175,6 +180,7 @@ final class BannerAdHost: NSObject, BannerViewDelegate, ScreenAdHosting {
         height?.constant = 0
         adContentBottom?.isActive = false
         fullContentBottom?.isActive = true
+        reportVisibility()
         if hadReservedSpace { controller?.viewIfLoaded?.setNeedsLayout() }
     }
 
@@ -185,7 +191,16 @@ final class BannerAdHost: NSObject, BannerViewDelegate, ScreenAdHosting {
         adContentBottom.isActive = true
         height.constant = bannerView.adSize.size.height
         container.isHidden = false
+        reportVisibility()
         controller?.view.setNeedsLayout()
+    }
+
+    private func reportVisibility() {
+        guard let onVisibilityChange else { return }
+        let visible = !container.isHidden && controller?.presentedViewController == nil && isApplicationActive()
+        guard reportedVisible != visible else { return }
+        reportedVisible = visible
+        onVisibilityChange(visible)
     }
 
     func bannerView(_ bannerView: BannerView, didFailToReceiveAdWithError error: Error) {

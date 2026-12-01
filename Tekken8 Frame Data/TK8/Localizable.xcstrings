@@ -1529,6 +1529,50 @@
         }
       }
     },
+    "Ad-free frame data" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "광고 없이 기술표 보기"
+          }
+        }
+      }
+    },
+    "%1$@ · %2$lld%% lower" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ · %2$lld%% 인하"
+          }
+        }
+      }
+    },
+    "Previously %1$@ · Now %2$@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이전 %1$@ · 현재 %2$@"
+          }
+        }
+      }
+    },
+    "Close ad removal price notice" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "광고 제거 가격 안내 닫기"
+          }
+        }
+      }
+    },
     "Close" : {
       "extractionState" : "manual",
       "localizations" : {

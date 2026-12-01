@@ -174,7 +174,8 @@ final class SettingsAppearanceTests: XCTestCase {
 
 @MainActor
 private final class AppearancePurchases: AdRemovalPurchasing {
-    let state = AdRemovalPurchaseState(entitlement: .notPurchased, displayPrice: "$2.99")
+    let state = AdRemovalPurchaseState(entitlement: .notPurchased,
+        product: .available(AdRemovalProductPrice(displayPrice: "$2.99")))
     var statePublisher: AnyPublisher<AdRemovalPurchaseState, Never> { Just(state).eraseToAnyPublisher() }
     func refresh() async {}
     func loadProduct() async {}

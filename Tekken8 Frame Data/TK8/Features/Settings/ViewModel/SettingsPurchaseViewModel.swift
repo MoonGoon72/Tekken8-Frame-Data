@@ -6,23 +6,42 @@ final class SettingsPurchaseViewModel {
     @Published private(set) var state: AdRemovalPurchaseState
     @Published private(set) var message: String?
     @Published private(set) var isPreparing = false
+    @Published private(set) var priceComparison: AdRemovalPriceComparison?
     private let purchases: any AdRemovalPurchasing
+    private let priceCampaign: (any AdRemovalPriceCampaignProviding)?
     private var subscription: AnyCancellable?
     private var hasPrepared = false
 
-    init(purchases: any AdRemovalPurchasing) {
+    init(purchases: any AdRemovalPurchasing, priceCampaign: (any AdRemovalPriceCampaignProviding)? = nil) {
         self.purchases = purchases
+        self.priceCampaign = priceCampaign
         state = purchases.state
         subscription = purchases.statePublisher.sink { [weak self] in self?.state = $0 }
+        if let priceCampaign {
+            $state.combineLatest($isPreparing, priceCampaign.activityPublisher)
+                .map { [weak self] state, isPreparing, isActive in
+                    guard isActive, !isPreparing, self?.hasPrepared == true,
+                          state.isConfirmedNotPurchased else { return nil }
+                    return priceCampaign.comparison(for: state.price)
+                }
+                .removeDuplicates()
+                .assign(to: &$priceComparison)
+        }
+    }
+
+    var displayPrice: String? {
+        guard priceCampaign == nil || (hasPrepared && !isPreparing) else { return nil }
+        return state.displayPrice
     }
 
     var canPurchase: Bool {
-        state.entitlement == .notPurchased && state.displayPrice != nil && !state.isBusy && !state.pending && !isPreparing
+        state.isConfirmedNotPurchased && displayPrice != nil && !state.isBusy && !state.pending && !isPreparing
     }
 
     var shouldOfferRetry: Bool {
-        hasPrepared && !isPreparing && !state.isBusy && !state.pending &&
-            (state.entitlement == .unknown || (state.entitlement == .notPurchased && state.displayPrice == nil))
+        hasPrepared && !isPreparing && !state.isCheckingEntitlement && state.product != .loading &&
+            !state.isBusy && !state.pending &&
+            (state.entitlement == .unknown || (state.entitlement == .notPurchased && displayPrice == nil))
     }
 
     var purchaseDetail: String {
@@ -33,14 +52,22 @@ final class SettingsPurchaseViewModel {
             return "We could not verify your purchase. Do not buy again. Check purchases again, restore purchases, or contact the developer.".localized()
         }
         if state.pending { return "Awaiting purchase approval".localized() }
-        if state.entitlement == .notPurchased && (isPreparing || (!hasPrepared && state.displayPrice == nil)) {
+        if state.isCheckingEntitlement && !isPreparing { return "Checking purchases…".localized() }
+        if state.entitlement == .notPurchased &&
+            (isPreparing || state.product == .loading || (!hasPrepared && displayPrice == nil)) {
             return "Loading price…".localized()
         }
         switch state.entitlement {
         case .checking: return "Checking purchases…".localized()
         case .unknown: return "Unable to verify purchases. Tap to retry.".localized()
-        default: return state.displayPrice ?? "Price unavailable. Tap to retry.".localized()
+        default: return displayPrice ?? "Price unavailable. Tap to retry.".localized()
         }
+    }
+
+    func requireFreshPrice() {
+        guard priceCampaign != nil else { return }
+        hasPrepared = false
+        priceComparison = nil
     }
 
     func prepare() async {

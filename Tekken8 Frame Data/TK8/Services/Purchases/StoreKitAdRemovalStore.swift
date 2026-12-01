@@ -5,16 +5,36 @@ import StoreKit
 final class StoreKitAdRemovalStore: AdRemovalStore {
     private let recovery = AdRemovalVerificationRecovery()
     var verificationFailure: AdRemovalVerificationFailure? { recovery.failure }
-    private var product: Product?
+    private var product: (value: Product, storefrontID: String?)?
     private var transactions: [UInt64: Transaction] = [:]
 
-    func loadDisplayPrice() async throws -> String {
+    func loadPrice() async throws -> AdRemovalProductPrice {
+        product = nil
+        let storefront = await Storefront.current
         let products = try await Product.products(for: [AdRemovalPurchaseService.productID])
         guard let product = products.first(where: {
             $0.id == AdRemovalPurchaseService.productID && $0.type == .nonConsumable
         }) else { throw AdRemovalPurchaseError.unavailable }
-        self.product = product
-        return product.displayPrice
+        let currentStorefront = await Storefront.current
+        try Task.checkCancellation()
+        guard storefront?.id == currentStorefront?.id else { throw AdRemovalPurchaseError.unavailable }
+        self.product = (product, storefront?.id)
+        return AdRemovalProductPrice(displayPrice: product.displayPrice, storefront: storefront.map {
+            .init(countryCode: $0.countryCode, amount: product.price, formatStyle: product.priceFormatStyle)
+        })
+    }
+
+    func storefrontChanges() -> AsyncStream<Void> {
+        AsyncStream { continuation in
+            let task = Task {
+                for await _ in Storefront.updates {
+                    guard !Task.isCancelled else { break }
+                    continuation.yield(())
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
     }
 
     func currentEntitlement() async -> AdRemovalEntitlement {
@@ -56,8 +76,9 @@ final class StoreKitAdRemovalStore: AdRemovalStore {
     }
 
     func purchase() async throws -> AdRemovalPurchaseResult {
-        guard let product else { throw AdRemovalPurchaseError.unavailable }
-        switch try await product.purchase() {
+        let storefront = await Storefront.current
+        guard let product, product.storefrontID == storefront?.id else { throw AdRemovalPurchaseError.unavailable }
+        switch try await product.value.purchase() {
         case .success(let result):
             switch result {
             case .verified(let transaction):

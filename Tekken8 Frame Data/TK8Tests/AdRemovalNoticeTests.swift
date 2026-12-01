@@ -198,10 +198,7 @@ final class AdRemovalNoticeTests: XCTestCase {
         _ = try screen.receiveBanner()
         XCTAssertTrue(notice.isHidden)
         screen.window.isHidden = true
-        let relaunched = try mountCharacterList(campaign: campaign)
-        defer { relaunched.window.isHidden = true }
-        _ = try relaunched.receiveBanner()
-        XCTAssertTrue(relaunched.root.adRemovalNoticeView.isHidden)
+        try await assertCampaignStaysHiddenAfterRelaunch(campaign)
         XCTAssertFalse(DefaultAdRemovalNoticeRepository(manager: UserDefaultsManager(store: defaults)).isConsumed)
     }
 
@@ -269,11 +266,7 @@ final class AdRemovalNoticeTests: XCTestCase {
         XCTAssertNotNil(banner.superview)
         secondVisit.window.isHidden = true
 
-        let relaunched = try mountCharacterList(campaign: campaign)
-        defer { relaunched.window.isHidden = true }
-        _ = try relaunched.receiveBanner()
-        XCTAssertTrue(relaunched.root.adRemovalNoticeView.isHidden)
-        relaunched.window.isHidden = true
+        try await assertCampaignStaysHiddenAfterRelaunch(campaign)
         let nextCampaign = try mountCharacterList(campaign: makeCampaign(id: "second-price-drop"))
         defer { nextCampaign.window.isHidden = true }
         _ = try nextCampaign.receiveBanner()
@@ -542,13 +535,30 @@ final class AdRemovalNoticeTests: XCTestCase {
         ]), now: now)
     }
 
+    private func assertCampaignStaysHiddenAfterRelaunch(_ campaign: AdRemovalPriceCampaign,
+                                                       file: StaticString = #filePath, line: UInt = #line) async throws {
+        let relaunchedPurchases = NoticePurchases()
+        relaunchedPurchases.subject.send(AdRemovalPurchaseState(entitlement: .notPurchased))
+        relaunchedPurchases.productPrice = purchases.productPrice
+        let priceLoaded = expectation(description: "relaunched screen checks its campaign price")
+        relaunchedPurchases.onProductLoaded = { priceLoaded.fulfill() }
+        let relaunched = try mountCharacterList(campaign: campaign, purchaseService: relaunchedPurchases)
+        defer { relaunched.window.isHidden = true }
+        _ = try relaunched.receiveBanner()
+
+        // The mock and the view model finish applying the price on the main actor before this test resumes.
+        await fulfillment(of: [priceLoaded], timeout: 2)
+        XCTAssertTrue(relaunched.root.adRemovalNoticeView.isHidden, file: file, line: line)
+    }
+
     private func mountCharacterList(campaign: AdRemovalPriceCampaign, hasCompletedOnboardingBeforeLaunch: Bool = true,
                                     smallWindow: Bool = false, showOnboarding: Bool = false,
                                     bannerService: NoticeBannerService? = nil,
+                                    purchaseService: NoticePurchases? = nil,
                                     makeNavigation: (UIViewController) -> UINavigationController = UINavigationController.init(rootViewController:)
     ) throws -> (root: CharacterListViewController, window: UIWindow, receiveBanner: () throws -> BannerView) {
         if !showOnboarding { OnboardingManager.markAsShown(defaults: defaults) }
-        let purchases = try XCTUnwrap(purchases)
+        let purchases = try XCTUnwrap(purchaseService ?? purchases)
         let repository = DefaultAdRemovalNoticeRepository(manager: UserDefaultsManager(store: defaults))
         let model = AdRemovalNoticeViewModel(purchases: purchases, repository: repository,
             priceCampaign: campaign, hasCompletedOnboardingBeforeLaunch: hasCompletedOnboardingBeforeLaunch)
@@ -613,6 +623,7 @@ private final class RejectingPurchaseNavigationController: UINavigationControlle
 private final class NoticePurchases: AdRemovalPurchasing {
     let subject = CurrentValueSubject<AdRemovalPurchaseState, Never>(AdRemovalPurchaseState())
     var productPrice: AdRemovalProductPrice?
+    var onProductLoaded: (() -> Void)?
     var state: AdRemovalPurchaseState { subject.value }
     var statePublisher: AnyPublisher<AdRemovalPurchaseState, Never> { subject.eraseToAnyPublisher() }
     func refresh() async {}
@@ -620,6 +631,7 @@ private final class NoticePurchases: AdRemovalPurchasing {
         var state = subject.value
         state.product = productPrice.map(AdRemovalPurchaseState.ProductStatus.available) ?? .unavailable
         subject.send(state)
+        onProductLoaded?()
     }
     func purchase() async -> AdRemovalActionResult { .cancelled }
     func restore() async -> AdRemovalActionResult { .noPurchases }

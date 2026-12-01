@@ -9,6 +9,7 @@ final class StoreKitAdRemovalStore: AdRemovalStore {
     private var transactions: [UInt64: Transaction] = [:]
 
     func loadPrice() async throws -> AdRemovalProductPrice {
+        try Task.checkCancellation()
         product = nil
         let storefront = await Storefront.current
         let products = try await Product.products(for: [AdRemovalPurchaseService.productID])

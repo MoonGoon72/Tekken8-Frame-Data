@@ -224,7 +224,11 @@ final class AdRemovalPurchaseTests: XCTestCase {
         await fulfillment(of: [lookupResolved], timeout: 2)
         XCTAssertEqual(service.state.price, koreanPrice)
 
+        let oldPriceReturned = expectation(description: "cancelled StoreKit lookup returns its price")
+        store.onGatedPriceReturn = { oldPriceReturned.fulfill() }
         oldResponse.resume(returning: "$2.29")
+        // The stub returns directly to the service task on the main actor.
+        await fulfillment(of: [oldPriceReturned], timeout: 2)
         await previousLookup.value
         XCTAssertEqual(service.state.price, koreanPrice)
     }
@@ -694,6 +698,7 @@ private final class StubAdRemovalStore: AdRemovalStore {
     var productPrice = AdRemovalProductPrice(displayPrice: "$2.99")
     var productGate = false
     var productContinuation: CheckedContinuation<String, Error>?
+    var onGatedPriceReturn: (() -> Void)?
     var storefrontContinuation: AsyncStream<Void>.Continuation?
     var finished: [UInt64] = []
     var syncCount = 0
@@ -707,6 +712,7 @@ private final class StubAdRemovalStore: AdRemovalStore {
 
     func loadPrice() async throws -> AdRemovalProductPrice {
         if productGate {
+            defer { onGatedPriceReturn?() }
             let displayPrice = try await withCheckedThrowingContinuation { productContinuation = $0 }
             return AdRemovalProductPrice(displayPrice: displayPrice)
         }
@@ -749,6 +755,18 @@ final class AdRemovalStoreKitTests: XCTestCase {
         let store = StoreKitAdRemovalStore()
         let price = try await store.loadPrice()
         XCTAssertFalse(price.displayPrice.isEmpty)
+
+        let cancelledLookup = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                _ = try await store.loadPrice()
+                XCTFail("An already cancelled lookup must not load a product")
+            } catch is CancellationError {
+                // The cached product must still be available to purchase below.
+            }
+        }
+        try await cancelledLookup.value
+
         let before = await store.currentEntitlement()
         XCTAssertEqual(before, .notPurchased)
         let result = try await store.purchase()

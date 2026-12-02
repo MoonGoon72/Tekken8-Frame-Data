@@ -90,6 +90,14 @@ struct TK8AnalyticsEvent: Equatable {
         ])
     }
 
+    static func nativeMoveAdDelivery(_ outcome: NativeMoveAdDelivery.Outcome, count: Int = 1) -> Self {
+        Self(name: "native_move_ad_delivery", parameters: [
+            "ad_placement": .string(BannerPlacement.moveList.rawValue),
+            "delivery_outcome": .string(outcome.rawValue),
+            "placement_count": .integer(count)
+        ])
+    }
+
     static func screenViewed(_ screen: TK8AnalyticsScreen) -> Self {
         Self(
             name: "screen_view",

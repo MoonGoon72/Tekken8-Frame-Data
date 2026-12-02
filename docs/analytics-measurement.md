@@ -47,12 +47,20 @@ Firebase의 자동 `screen_view` swizzling은 `Info.plist`의 `FirebaseAutomatic
 | `banner_ad_load_failed` | SDK가 현재 화면의 배너 요청 실패를 알릴 때 | `ad_placement`, `ad_error_code` |
 | `native_ad_impression` | SDK가 기술표 네이티브 카드의 impression을 실제 기록할 때 | `ad_placement`, `ad_format=native` |
 | `native_ad_load_failed` | SDK가 현재 기술표 네이티브 카드 요청 실패를 알릴 때 | `ad_placement`, `ad_error_code` |
+| `native_move_ad_delivery` | 광고가 허용된 기술 목록에서 후보 위치 바로 앞의 기술 행을 처음 표시할 때, 또는 로드했지만 해당 행을 표시하지 않은 위치가 필터 변경이나 화면 이탈로 제거될 때 | `ad_placement=move_list`, `delivery_outcome`, `placement_count` |
 
 `character_id`는 사용자 입력이 아닌 Supabase 캐릭터의 영문 이름을 소문자로 정규화한 안정 식별자다. `search_scope` 값은 `character_list`, `move_list`, `memo_list` 중 하나다.
 
 `ad_placement`는 `character_list`, `move_list`, `move_video_detail`, `memo_list`, `settings` 중 하나다. 광고 이벤트에는 광고 내용, 클릭 대상, 사용자 식별자, SDK 오류 문구를 전송하지 않는다. impression 이벤트는 SDK의 실제 callback에서만 기록하므로 화면 진입이나 광고 요청 수로 대체하지 않는다.
 
 2026-10-19 하단 배너 복원 이후 `character_list`, `memo_list`, `settings`, `move_video_detail` 위치는 기존 `banner_ad_impression`/`banner_ad_load_failed` 이벤트를 사용한다. 기술표는 native 광고가 활성화되면 `move_list` 위치의 native 이벤트를 유지한다. `usesNativeMoveAds == false`인 배너 fallback 경로에서는 배너 설정과 정책이 유효할 때 `banner_ad_impression`/`banner_ad_load_failed`를 기록한다. 이름·파라미터·성공/실패 판정은 기존 Host 계약을 따른다. 전환 이전 버전의 하단 native 이벤트와 비교할 때는 앱 버전과 광고 형식을 함께 구분한다.
+
+### 기술 목록 네이티브 로딩 기준선
+
+- 광고 후보 위치 앞의 기술 행이 표시되면 해당 위치를 처음 도달한 것으로 집계한다. `ready`는 로드 완료, `pending`은 동의 준비 또는 SDK 로딩 중, `unavailable`은 이전 로드 실패 등 준비된 광고와 진행 중인 요청이 없는 상태다. 필터가 바뀌어도 기존 로더가 재사용하는 순번은 첫 도달 기록을 유지한다. 광고 표시 정책이 해제되면 기록을 초기화한다.
+- `loaded_unreached`는 로드 완료 후 앞 기술 행이 표시되지 않은 채 제거된 후보의 개수다. 정산 노출은 기존 SDK 이벤트로 집계한다. 광고 허용이 철회되거나 앱이 강제 종료되는 구간은 이 집계에서 빠질 수 있다.
+- 계측이 포함된 같은 앱 버전에서 각 outcome의 `placement_count` 합계를 비교한다. 첫 도달 때 준비 중인 비율은 `pending / (ready + pending + unavailable)`이다. `loaded_unreached`는 보지 않고 지나간 로드량의 보조 지표다. `pending`만으로 최종 노출 손실을 확정할 수 없다.
+- GA4 탐색에서 outcome과 수량을 보려면 이벤트 범위 맞춤 측정기준 `delivery_outcome`과 맞춤 측정항목 `placement_count`를 등록한다. 수입은 같은 기간·앱 버전의 AdMob 네이티브 예상 수입을 `move_list` 화면 조회수로 나눠 방문 1,000회 기준으로 환산한다. 이 이벤트에는 검색어, 기술 식별자 또는 사용자 식별자를 포함하지 않는다.
 
 ## 중복 제거 및 경계
 

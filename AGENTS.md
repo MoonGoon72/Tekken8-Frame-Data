@@ -48,3 +48,17 @@
 - DI, target, package 또는 Xcode 프로젝트 설정 변경은 전체 테스트와 앱 빌드를 확인한다.
 - 문서와 설정만 변경하면 해당 형식의 문법 검사와 `git diff --check`를 실행한다.
 - 실행하지 못한 검증은 이유와 미검증 범위를 PR에 기록한다.
+
+## Agent skills
+
+### Issue tracker
+
+이슈를 조회하거나 등록할 때 `docs/agents/issue-tracker.md`의 GitHub Issues 절차를 따른다.
+
+### Triage labels
+
+이슈의 검토 상태나 담당을 분류할 때 `docs/agents/triage-labels.md`의 라벨 매핑을 사용한다.
+
+### Domain docs
+
+도메인 용어나 설계 결정을 확인할 때 `docs/agents/domain.md`의 단일 구성 규칙을 따른다.

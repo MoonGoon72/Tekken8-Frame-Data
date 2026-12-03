@@ -1,0 +1,52 @@
+only_rules:
+  - blanket_disable_command
+  - custom_rules
+  - final_test_case
+  - invalid_swiftlint_command
+  - non_overridable_class_declaration
+  - redundant_final
+  - static_over_final_class
+  - superfluous_disable_command
+
+included:
+  - "Tekken8 Frame Data"
+
+excluded:
+  - ".build"
+  - "DerivedData"
+  - "SourcePackages"
+  - "Tekken8 Frame Data/TK8.xcodeproj"
+
+blanket_disable_command:
+  severity: error
+
+final_test_case:
+  severity: error
+
+invalid_swiftlint_command:
+  severity: error
+
+non_overridable_class_declaration:
+  severity: error
+  final_class_modifier: static
+
+redundant_final:
+  severity: error
+
+static_over_final_class:
+  severity: error
+
+superfluous_disable_command:
+  severity: error
+
+custom_rules:
+  non_final_class:
+    name: "Final Class"
+    regex: '(?:^|[;{])[ \t]*(?:(?:@[A-Za-z_][A-Za-z0-9_]*(?:\((?:[^()]|\([^()]*\))*\))?|public|package|internal|fileprivate|private|nonisolated)[ \t]+)*(class)[ \t]+(?!(?:func|var|let|subscript|typealias|override|final|static|open|public|package|internal|fileprivate|private|nonisolated|dynamic|optional|where)\b|@)(?:[A-Za-z_]|`[^`]+`)'
+    capture_group: 1
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "상속이 필요한 기본 클래스가 아니면 `final class`를 사용하세요. 의도적인 기본 클래스는 `// swiftlint:disable:next non_final_class`와 사유를 남기세요."
+    severity: error

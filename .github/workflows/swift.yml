@@ -25,6 +25,14 @@ jobs:
     
     - name: LS
       run: ls -al
+
+    - name: Run SwiftLint
+      run: |
+        if ! command -v swiftlint >/dev/null 2>&1; then
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install swiftlint
+        fi
+        swiftlint version
+        swiftlint lint --config .swiftlint.yml --strict
       
     - name: Create Secrets.xcconfig
       run: echo "API_KEY=${{ secrets.API_KEY }}\nSUPABASE_URL=${{ secrets.SUPABASE_URL }}" > "Tekken8 Frame Data/TK8/Secrets.xcconfig"

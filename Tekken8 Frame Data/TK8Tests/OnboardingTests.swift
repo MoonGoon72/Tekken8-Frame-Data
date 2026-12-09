@@ -22,9 +22,10 @@ final class OnboardingTests: XCTestCase {
 
     func test_firstLaunchAndPreviousAnnouncementReceiveNewContentOnlyUntilAcknowledged() {
         XCTAssertTrue(OnboardingManager.shouldShowOnboarding(defaults: defaults))
-        defaults.set(2, forKey: "onboarding_shown_version")
+        defaults.set(3, forKey: "onboarding_shown_version")
         XCTAssertTrue(OnboardingManager.shouldShowOnboarding(defaults: defaults))
         OnboardingManager.markAsShown(defaults: defaults)
+        XCTAssertEqual(defaults.integer(forKey: "onboarding_shown_version"), 4)
         XCTAssertFalse(OnboardingManager.shouldShowOnboarding(defaults: defaults))
         XCTAssertFalse(OnboardingManager.shouldShowOnboarding(defaults: UserDefaults(suiteName: suite)!))
         defaults.set(99, forKey: "onboarding_shown_version")
@@ -34,12 +35,12 @@ final class OnboardingTests: XCTestCase {
     }
 
     func test_rootWaitsForAppearanceAndAcknowledgesOnePresentationAfterRepeatedCloseTaps() async {
-        defaults.set(2, forKey: "onboarding_shown_version")
+        defaults.set(3, forKey: "onboarding_shown_version")
         let analytics = RecordingAnalyticsClient()
         let controller = makeRoot(analytics: analytics)
         controller.loadViewIfNeeded()
         XCTAssertNil(controller.presentedViewController)
-        XCTAssertEqual(defaults.integer(forKey: "onboarding_shown_version"), 2)
+        XCTAssertEqual(defaults.integer(forKey: "onboarding_shown_version"), 3)
         let window = makeWindow(controller)
         defer { window.isHidden = true }
         await settle()
@@ -50,7 +51,7 @@ final class OnboardingTests: XCTestCase {
         controller.viewDidAppear(false)
         controller.viewDidAppear(false)
         XCTAssertTrue(controller.presentedViewController === onboarding)
-        XCTAssertEqual(defaults.integer(forKey: "onboarding_shown_version"), 2)
+        XCTAssertEqual(defaults.integer(forKey: "onboarding_shown_version"), 3)
         XCTAssertFalse(analytics.events.contains(.memoEntryImpression()))
         let buttons = descendants(onboarding.view).compactMap { $0 as? UIButton }
         let done = buttons.first { $0.accessibilityIdentifier == "onboarding_done" }!
@@ -94,7 +95,7 @@ final class OnboardingTests: XCTestCase {
     }
 
     func test_lightUpdateScreenShowsOnlyNewFeaturesAndFitsInsideSheet() async {
-        await verifyLayout(size: CGSize(width: 430, height: 932), category: .large, style: .light, previousVersion: 2)
+        await verifyLayout(size: CGSize(width: 430, height: 932), category: .large, style: .light, previousVersion: 3)
     }
 
     private func verifyLayout(size: CGSize, category: UIContentSizeCategory, style: UIUserInterfaceStyle, previousVersion: Int) async {
@@ -126,6 +127,16 @@ final class OnboardingTests: XCTestCase {
         let labels = views.compactMap { $0 as? UILabel }
         let featureTitles = labels.filter { $0.accessibilityTraits.contains(.header) && $0.accessibilityIdentifier != "onboarding_title" }
         XCTAssertEqual(featureTitles.count, previousVersion == 0 ? 4 : 2)
+        let renderedTitles = featureTitles.compactMap(\.text)
+        if previousVersion == 0 {
+            XCTAssertTrue(renderedTitles.contains("Frame Data".localized()))
+            XCTAssertTrue(renderedTitles.contains("TK8 Pro · iCloud memo sync".localized()))
+        } else {
+            XCTAssertEqual(renderedTitles, [
+                "TK8 Pro · iCloud memo sync".localized(),
+                "Automatic recovery points".localized()
+            ])
+        }
         for label in labels {
             let frame = label.convert(label.bounds, to: controller.view)
             XCTAssertGreaterThanOrEqual(frame.minX, 0)

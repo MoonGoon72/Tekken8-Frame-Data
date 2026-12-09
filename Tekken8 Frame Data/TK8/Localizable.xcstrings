@@ -4557,6 +4557,74 @@
           }
         }
       }
+    },
+    "TK8 Pro · iCloud memo sync": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TK8 Pro · iCloud memo sync"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TK8 Pro · iCloud 메모 동기화"
+          }
+        }
+      }
+    },
+    "Automatically sync your memos across your Apple devices with TK8 Pro. Existing ad-free users get it automatically.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatically sync your memos across your Apple devices with TK8 Pro. Existing ad-free users get it automatically."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TK8 Pro로 같은 Apple 계정의 기기 간 메모를 자동 동기화하세요. 기존 광고 제거 구매자도 별도 결제 없이 바로 이용할 수 있습니다."
+          }
+        }
+      }
+    },
+    "Automatic recovery points": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic recovery points"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "자동 로컬 복구 지점"
+          }
+        }
+      }
+    },
+    "Local snapshots are saved before major sync changes so you can preview and restore memos anytime in Settings.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local snapshots are saved before major sync changes so you can preview and restore memos anytime in Settings."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주요 동기화 변경 직전에 기기에 복구 지점이 자동 저장되어, 설정에서 언제든 미리 보고 복원할 수 있습니다."
+          }
+        }
+      }
     }
   },
   "version": "1.0"

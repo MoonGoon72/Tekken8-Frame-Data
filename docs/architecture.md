@@ -2,7 +2,7 @@
 
 이 문서는 현재 저장소의 코드와 Xcode 설정을 기준으로 TK8 앱의 기술 스택, 디렉터리 구성, 주요 모듈 책임, 데이터 흐름을 설명한다. 구조 변경 작업에서는 이 문서를 기준선으로 사용하고, 실제 구조가 달라지면 같은 작업에서 함께 갱신한다.
 
-- 기준일: 2026-10-27
+- 기준일: 2026-12-09
 - 앱 타깃: `TK8` (`Tekken8 Frame Data` scheme); 배너 미디에이션 검증 전용 `TK8 Unity Mediation Test`, 로컬 결제 검증용 `TK8 StoreKit Test` shared scheme(Run: StoreKit fixture, Test: `TK8Tests` 전체)
 - 최소 지원 버전: iOS 17.0
 - 기본 구조: MVVM + Repository Pattern + 수동 Dependency Injection
@@ -25,15 +25,14 @@ UIKit ViewController ------> SwiftUI Cell / Filter
           |
     Repository Protocol
           |
-          +-------------------+--------------------+--------------------+
-          |                   |                    |                    |
-          v                   v                    v                    v
-  Supabase/PostgREST      Core Data           UserDefaults       Video metadata
-                          (cache + memo)      (version +          repository
-                                               preference)              |
-                                                                  |
-                                                                  v
-                                                            move_video
+          +-------------------+--------------------+--------------------+--------------------+
+          |                   |                    |                    |                    |
+          v                   v                    v                    v                    v
+  Supabase/PostgREST      Core Data           UserDefaults       Video metadata      CloudKit Private DB
+                          (cache + memo)      (version +          repository         (TK8 Pro memo sync)
+                                               preference +            |             + Local Snapshots
+                                               sync state)             v
+                                                                 move_video
 ```
 
 기술 보조 영상은 Supabase의 연결 metadata 조회와 별도로 전송된다. `move_video`는 원격에 적용됐고 37개 캐릭터의 활성 연결 3,508건이 있다(2026-09-30 대조). 이 metadata mapping은 기술 고정키와 Cloudflare R2 `object_key`만 연결하고 영상 파일은 **Cloudflare R2 Object Storage**에 둔다. 앱의 `MOVE_VIDEO_BASE_URL`은 영상용 커스텀 도메인 `https://video.tk8moves.bid`로 설정하며 `AVPlayer → R2`로 직접 재생한다. 2026-10-04 Steve Heat Burst 객체의 HTTPS 응답을 확인했다. 비공개 R2 운영에서는 URL 발급 함수가 R2 서명 URL만 반환하며 영상 바이트는 R2에서 받는다. 세부 공개/비공개 선택과 시범 운영 조건은 비공개 [Tekken8-Data-Ops 설계 문서](https://github.com/MoonGoon72/Tekken8-Data-Ops/blob/main/docs/move-video-design.md)를 따른다.
@@ -51,13 +50,14 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 | 아키텍처 | MVVM, Repository Pattern, protocol 기반 의존성 역전, `DIContainer` 수동 조립 |
 | 원격 데이터 | Supabase Swift SDK, PostgREST (`character`, `move`, 버전 테이블; `move_video` adapter와 원격 schema 적용) |
 | 원격 파일 | `character.image_url`에 저장된 공개 캐릭터 이미지 URL (현재 Google Drive 호스팅) |
-| 로컬 데이터 | Core Data (`CharacterEntity`, `MoveEntity`, `MemoEntity`) |
+| 로컬 데이터 | Core Data (`CharacterEntity`, `MoveEntity`, `MemoEntity` — `Tekken8FrameDataV3.xcdatamodel`에 `pinUpdatedAt`, `cloudSystemFields` 포함) 및 로컬 복구 스냅샷(`Application Support/MemoSyncSnapshots/`, `isExcludedFromBackup = true`) |
+| 원격 동기화 | CloudKit Private DB(`iCloud.com.moongoon.TK8`, custom zone `MemoZone`, record type `Memo`), iOS 17 `CKSyncEngine`, Silent Push(`TK8.entitlements`, `UIBackgroundModes: remote-notification`) |
 | 설정 저장 | UserDefaults 및 `UserDefaultsManageable` |
 | 테마 | 기본 다크, 선택형 라이트/시스템 추종. `AppAppearance`의 window trait와 역할별 Asset Catalog 색상을 UIKit/SwiftUI가 공유 |
 | 이미지 캐시 | `NSCache` + 앱 Caches 디렉터리 + `URLSession` |
 | 다국어 | String Catalog(`Localizable.xcstrings`) + 프레임 데이터 규칙 기반 한/영 변환 |
 | 분석 | Firebase Analytics + Firebase Remote Config |
-| 결제 | StoreKit 2의 `remove_ad` 비소모품. 자체 결제 서버·구매 boolean 저장 없이 검증된 거래로 광고 제거 권한 판단 |
+| 결제 | StoreKit 2의 `remove_ad` 비소모품(앱 내 표시명 `TK8 Pro`). 자체 결제 서버·구매 boolean 저장 없이 검증된 거래로 광고 제거 및 iCloud 메모 동기화 권한 판단 |
 | 광고 | Google Mobile Ads의 하단 adaptive 배너와 기술표의 네이티브 카드. UMP가 광고 요청을 허용한 뒤 요청하고 Remote Config로 표시를 중단할 수 있음 |
 | 테스트 | XCTest, in-memory Core Data, Supabase 경계 테스트 |
 | 의존성 관리 | Swift Package Manager; 직접 의존성은 `supabase-swift`, `firebase-ios-sdk`, Google Mobile Ads package, Google의 Unity Ads mediation adapter(SPM 내부 Unity Ads SDK 포함) |
@@ -82,7 +82,7 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 │   │   │   │   ├── Translator/      # 한/영 변환과 커맨드 렌더링
 │   │   │   │   └── Video/           # 영상 상세, 재생 세션, 카드 전환
 │   │   │   ├── Onboarding/          # 버전별 온보딩 표시
-│   │   │   └── Settings/            # 버전 정보, 문의, 광고 제거 구매·복원·Apple 환불 링크
+│   │   │   └── Settings/            # 버전 정보, 문의, TK8 Pro 구매·복원·Apple 환불 링크, iCloud 메모 동기화 관리, 복구 지점 미리보기·복원
 │   │   ├── Data/
 │   │   │   ├── Repositories/        # Repository protocol/구현체, 데이터 출처 선택과 프레임 캐시 정책
 │   │   │   ├── Mapping/             # DTO와 영속 모델 매핑
@@ -91,7 +91,8 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 │   │   ├── Services/
 │   │   │   ├── Analytics/           # 분석 이벤트와 검색 추적
 │   │   │   ├── Ads/                 # 배너·네이티브 광고 서비스
-│   │   │   ├── Purchases/           # StoreKit 광고 제거 권한·거래 처리
+│   │   │   ├── Purchases/           # StoreKit TK8 Pro(`remove_ad`) 권한·거래 처리
+│   │   │   ├── MemoSync/            # CKSyncEngine 기반 iCloud 메모 동기화, 병합, 로컬 복구 스냅샷
 │   │   │   ├── ImageCache/          # 이미지 캐시 구현과 계약
 │   │   │   └── FrameDataVersion/    # 버전 비교와 프레임 캐시 갱신
 │   │   ├── Shared/
@@ -99,6 +100,7 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 │   │   │   └── Localization/        # 공통 문자열 현지화
 │   │   ├── Assets.xcassets/         # 캐릭터·커맨드·색상·앱 아이콘 에셋
 │   │   ├── Localizable.xcstrings    # UI 현지화 문자열
+│   │   ├── TK8.entitlements         # CloudKit(`iCloud.com.moongoon.TK8`) 및 Push Notifications 권한
 │   │   └── Tekken8FrameData.xcdatamodeld/
 │   ├── TK8Tests/                    # 도메인/번역/필터/영상/메모 단위 테스트
 │   ├── SupabaseAPITests/            # Supabase adapter 경계 테스트
@@ -121,17 +123,18 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 | App/DI | `AppDelegate`, `SceneDelegate`, `DIContainer` | Firebase 초기화·수집 정책, 창/루트 navigation 구성, manager·repository·view model·view controller·analytics·광고 서비스 조립 |
 | Features/Character | `CharacterListViewController`, `CharacterListViewModel` | 캐릭터 조회/검색/정렬, list/grid 전환, 이미지 로딩, 기술·메모·설정 화면 진입 |
 | Features/Move | `MoveListViewController`, `MoveListViewModel`, `MoveVideoPlayerViewController`, `TranslatorEngine` | 캐릭터별 기술 조회, 언어별 변환, 섹션 정렬, 키워드·속성·프레임 필터, 영상 metadata 갱신, 선택 셀에서 확대되는 상세 카드·상호작용 전환, 화면 범위 반복 재생 |
-| Features/Memo | `MemoListViewController`, `MemoComposeViewController`, `MemoViewModel` | 로컬 메모 CRUD, pin/검색, 캐릭터 연결, `.tk8memos` 백업 import/export |
-| Data/Repositories | `DefaultCharacterRepository`, `DefaultMoveRepository`, `DefaultMoveVideoRepository`, `DefaultMemoRepository` | 데이터 출처 선택, 캐시 우선 조회, 원격 결과 저장, Data/Mapping을 통한 Core Data entity와 domain model 매핑; 영상 관계를 현재 `move.id`와 `MoveVideoReference`로 변환 |
+| Features/Memo | `MemoListViewController`, `MemoComposeViewController`, `MemoViewModel`, `MemoComposeViewModel` | 로컬 메모 CRUD, pin/검색, 캐릭터 연결, `.tk8memos` 무료 백업 import/export, `...` 메뉴 iCloud 동기화/업셀 진입점, 편집 중 입력 보호 및 읽기 모드 원격 갱신 |
+| Data/Repositories | `DefaultCharacterRepository`, `DefaultMoveRepository`, `DefaultMoveVideoRepository`, `DefaultMemoRepository` | 데이터 출처 선택, 캐시 우선 조회, 원격 결과 저장, Data/Mapping을 통한 Core Data entity와 domain model 매핑; 메모 변경 시 `MemoCloudSyncService` 알림 및 스냅샷 복원(`restore`) 처리 |
 | Data/Network | `SupabaseManager` | `character`, `move`, `frame_data_version`, `tekken_version` 조회; `move_video` metadata query adapter (원격 table 적용) |
-| Data/Persistence | `CoreDataManager`, `UserDefaultsManager`, `CharacterLayoutPreference` | Core Data context/save/fetch/delete, 버전·온보딩·목록 레이아웃 설정 보존 |
+| Data/Persistence | `CoreDataManager`, `UserDefaultsManager`, `CharacterLayoutPreference` | Core Data context/save/fetch/delete, 버전·온보딩·목록 레이아웃·iCloud 동기화 상태 보존 |
 | Services/FrameDataVersion | `VersionManager` | 로컬 데이터 스키마 및 서버 프레임 데이터 버전을 비교해 캐릭터/기술 캐시 갱신 |
 | Services/ImageCache | `ImageCacheManager`, `CacheManageable` | 이미지 메모리/디스크 캐시와 캐시 계약 |
 | Services/Analytics | `AnalyticsClient`, `SearchAnalyticsTracker` | Firebase 이벤트 어댑터, 수동 화면 추적, 검색 디바운스·중복 제거 |
 | Services/Ads | `BannerAdService`, `ScreenAdHosting`, `NativeAdHost`, `CompactNativeAdView`, `BannerAdHost`, `NativeMoveAdLoader` | Remote Config·UMP 기반 광고 허용 판정과 배너·네이티브 광고 요청/생명주기 |
+| Services/MemoSync | `MemoCloudSyncService`, `CloudKitMemoSyncTransport`, `CoreDataMemoSyncStorage`, `MemoCloudSyncMerge`, `UserDefaultsMemoCloudSyncPreferenceStore`, `FileMemoRecoverySnapshotStore` | `CKSyncEngine` 기반 `TK8 Pro` 양방향 메모 동기화, 필드 단위 LWW 병합(`updatedAt`·`pinUpdatedAt`), 오프라인 삭제 큐, 계정 전환 처리, 자동 로컬 복구 스냅샷 저장·정리 |
 | Shared | base view/controller, `ReuseIdentifiable`, `String.localized()` | 공통 UI 생명주기·재사용 식별자·문자열 현지화 |
 | Data/Mapping | `CharacterDTO`, `MoveDTO` | Repository 경계 안에서 도메인 모델과 Core Data entity 매핑 |
-| Services/Purchases · Features/Settings | `AdRemovalPurchaseService`, `StoreKitAdRemovalStore`, `AdRemovalVerificationRecovery`, `SettingsPurchaseViewModel` | StoreKit 경계, 검증된 구매 권한·거래 생명주기, 설정 구매 상태/액션. DI가 공유 서비스 조립 |
+| Services/Purchases · Features/Settings | `AdRemovalPurchaseService`, `StoreKitAdRemovalStore`, `AdRemovalVerificationRecovery`, `SettingsPurchaseViewModel`, `MemoCloudSyncSettingsViewController`, `MemoRecoverySnapshotListViewController`, `MemoRecoverySnapshotDetailViewController` | StoreKit `TK8 Pro`(`remove_ad`) 권한·거래 생명주기, 설정 구매·iCloud 동기화 관리·복구 지점 미리보기/복원 UI. DI가 공유 서비스 조립 |
 | Data tooling (별도 비공개 저장소) | `Tekken8-Data-Ops`의 `dashboard/`, `scripts/`, `supabase/` | Mac·Windows의 로컬 브라우저에서 비공개 Git 작업본의 CSV·R2 목록·확정 매핑을 다룬다. DB 쓰기 전 원격 차이와 입력 파일을 미리 확인한다. 작업 후 commit·push해야 소스 변경이 원격에 보존된다 |
 
 ## 저장 데이터의 소유권
@@ -144,7 +147,9 @@ UIKit ViewController ------> SwiftUI Cell / Filter
 | 기술 보조 영상 파일 | Cloudflare R2 Object Storage | 앱 자체 영상 파일 캐시 없음 | 공개 커스텀 도메인 연결 시 R2가 앱에 직접 전송. 비공개로 운영하면 탭 시 R2 서명 URL을 발급받아 R2에서 전송 |
 | 프레임 데이터 버전 | Supabase `frame_data_version` | UserDefaults `Version` | 전체 프레임 데이터 저장 성공 후 기록 |
 | 철권 버전 문자열 | Supabase `tekken_version` | UserDefaults `TekkenVersion` | 프레임 데이터 버전이 오른 경우 함께 갱신 |
-| 메모 | 기기 로컬 | Core Data `MemoEntity` | 사용자 CRUD 및 백업 import; 프레임 캐시 갱신 대상이 아님 |
+| 메모 | 기본 기기 로컬; `TK8 Pro` 동기화 ON 시 CloudKit Private DB(`iCloud.com.moongoon.TK8`, zone `MemoZone`, record `Memo`) | Core Data `MemoEntity` (`pinUpdatedAt`, `cloudSystemFields` 포함) | 사용자 CRUD, `.tk8memos` 백업 import, `CKSyncEngine` 양방향 동기화, 복구 지점 복원; 프레임 캐시 갱신 대상이 아님 |
+| 로컬 복구 스냅샷 | 기기 로컬 전용(iCloud·CloudKit 미업로드) | `Application Support/MemoSyncSnapshots/` (`MemoBackupCodec` `.tk8memos` + `index.json`, `isExcludedFromBackup = true`) | 최초 동기화 직전, 원격 덮어쓰기·삭제 직전, 복구 지점 복원 직전에 자동 생성; 30일 경과 및 최근 20개 초과분 자동 정리 |
+| iCloud 메모 동기화 설정·상태 | 기기 로컬 | UserDefaults `memo_icloud_sync_enabled`, `memo_icloud_sync_state`, `memo_icloud_last_synced_at`, `memo_icloud_has_completed_initial_sync`, `memo_icloud_pending_save_ids`, `memo_icloud_pending_delete_ids` | 토글 변경, `CKSyncEngine` 상태 직렬화, 오프라인 저장/삭제 큐 및 계정 전환 시 갱신 |
 | 캐릭터 목록 모드 | 사용자 선택 | UserDefaults `characterLayout` | list/grid 토글 시 갱신 |
 | 앱 테마 | 사용자 선택(최초/잘못된 저장값은 다크) | UserDefaults `app_theme` | 다크/라이트/시스템 선택 저장 성공 후 window에 즉시 적용 |
 | 광고 제거 안내 처리 여부 | 사용자 닫기/알아보기 선택 | UserDefaults `ad_removal_notice_consumed` | 명시적 액션에서만 true 저장. 구매 권한 및 온보딩 revision과 독립 |
@@ -182,7 +187,7 @@ Core Data는 별도 private queue 컨텍스트에서 캐릭터·기술 교체를
 
 `FirebaseAutomaticScreenReportingEnabled`를 끄고 UIKit 화면의 `viewDidAppear`와 SwiftUI 필터의 `onAppear`에서 `AnalyticsClient`를 통해 안정적인 영문 `screen_view`를 수동 기록한다. 운영 빌드는 Firebase 수집을 사용하고, Debug 빌드는 `-FIRAnalyticsDebugEnabled` 실행 인자가 있을 때만 수집한다. 일반 Debug 및 테스트 호스트에서는 Firebase 초기화를 건너뛰고 DI에서 NoOp 클라이언트를 사용한다. 초기 수집값은 Info.plist에서 NO이며 허용된 실행에서만 활성화한다. 온보딩 종료 콜백으로 아래 화면의 분석 문맥과 버튼 노출을 복원한다.
 
-새 기능 안내는 캐릭터 목록이 window에 연결된 `viewDidAppear`에서 다른 modal이 없을 때만 표시한다. `OnboardingManager`의 안내 revision(현재 3)은 앱 patch 버전과 별도로 관리하며 기존 UserDefaults `onboarding_shown_version`을 유지한다. 최초 설치는 영상·프레임 필터와 기본 기술표·메모 안내를 함께 보여주고, 이전 안내를 본 사용자는 새 영상·필터만 본다. UIKit 기본 page sheet의 scroll 콘텐츠와 고정 확인 버튼을 사용하며 추가 등장 애니메이션은 없다. 표시 중 재진입을 차단하고 버튼 종료 또는 완료된 시트 드래그 종료 후에만 revision을 저장한다. 취소된 드래그나 표시 전에 앱을 종료한 경우에는 확인한 것으로 기록하지 않는다. 안내 표시를 시작한 다음에 하위 화면의 광고 생명주기를 실행해 UMP와 동시에 modal을 열지 않으며, 종료 콜백은 한 번만 처리한다.
+새 기능 안내는 캐릭터 목록이 window에 연결된 `viewDidAppear`에서 다른 modal이 없을 때만 표시한다. `OnboardingManager`의 안내 revision(현재 4)은 앱 patch 버전과 별도로 관리하며 기존 UserDefaults `onboarding_shown_version`을 유지한다. 최초 설치는 프레임 데이터·기술 영상·메모·`TK8 Pro` iCloud 메모 동기화 4개 카드를 보여주고, 이전 안내를 본 재방문자는 `TK8 Pro` iCloud 메모 동기화와 자동 로컬 복구 지점 2개 카드만 본다. UIKit 기본 page sheet의 scroll 콘텐츠와 고정 확인 버튼을 사용하며 추가 등장 애니메이션은 없다. 표시 중 재진입을 차단하고 버튼 종료 또는 완료된 시트 드래그 종료 후에만 revision을 저장한다. 취소된 드래그나 표시 전에 앱을 종료한 경우에는 확인한 것으로 기록하지 않는다. 안내 표시를 시작한 다음에 하위 화면의 광고 생명주기를 실행해 UMP와 동시에 modal을 열지 않으며, 종료 콜백은 한 번만 처리한다.
 
 ### 광고 제거 결제와 권한
 
@@ -261,9 +266,13 @@ Unity Ads는 AdMob 배너의 bidding 소스로만 준비한다. LevelPlay 미디
 
 `CharacterListViewModel`은 먼저 Asset Catalog에서 캐릭터 영문 이름과 같은 이미지를 찾는다. 로컬 에셋이 없으면 `Character.imageURL`의 HTTP(S) URL을 `ImageCacheManager`에 요청한다. 캐시는 `NSCache`, Caches 디렉터리, 네트워크 순으로 조회된다. 이미지 URL의 호스팅 제공자는 `character` 데이터가 소유하므로 앱 코드는 Supabase Storage 경로를 조합하지 않는다.
 
-### 8. 메모와 백업
+### 8. 메모, 백업, iCloud 동기화 및 로컬 복구 스냅샷
 
-메모는 원격 서버를 사용하지 않는다. `MemoViewModel`은 `MemoRepository`를 통해 메모를 CRUD하고 최신 수정일 순으로 읽으며, `DefaultMemoRepository`가 `MemoEntity`로 매핑한다. 상세 화면의 `MemoComposeViewModel`은 읽기·편집 상태와 저장 결과를 관리한다. UIKit 상세 화면은 완료 시 쓰기 성공을 확인하고 읽기 모드로 전환하며, 부모 navigation controller에서 실제로 제거될 때 편집 중인 변경을 한 번 저장한다. 뒤로 가기 자동 저장이 실패하면 `MemoComposeViewModel`이 제목·본문 원문·캐릭터·고정 상태를 `MemoDraftStore`에 메모별로 보관한다. `DIContainer`가 장면 수명 동안 같은 저장소를 주입하므로 목록을 다시 만들어도 목록의 알림 또는 임시 메모 메뉴에서 입력을 복원할 수 있다. 기존 메모의 목록 행은 저장된 내용을 읽기 모드로 열고 임시 입력은 기존 UUID로 재시도한다. 최초 저장 이후의 실패 초안은 저장된 메모의 UUID로 관리한다. 편집 저장이나 해당 메모 삭제가 영속 저장소에서 성공하면 관련 임시 메모를 정리한다. 새 메모 저장 뒤 목록 조회가 실패하면 저장소가 반환한 메모를 목록에 반영한다. 메모 수정이 성공하면 저장소가 실제 수정 시각을 포함한 메모를 반환한다. 목록 ViewModel은 UUID로 해당 항목을 반영하고 수정 시각과 활성 검색 조건으로 목록을 다시 구성한다. 고정 상태만 변경할 때는 수정 시각을 유지한다. Markdown 서식은 읽기 화면에서만 적용한다. export는 전체 메모를 앱 전용 JSON 문서(`.tk8memos`)로 인코딩하고, import는 UUID가 같은 메모 중 가져온 `updatedAt`이 더 최신인 항목만 갱신한다. 가져오기에 실패하면 해당 작업의 삽입과 수정을 취소한다.
+기본 메모 저장소는 기기 로컬 Core Data(`MemoEntity`)다. `MemoViewModel`은 `MemoRepository`를 통해 메모를 CRUD하고 최신 수정일 순으로 읽으며, `DefaultMemoRepository`가 `MemoEntity`로 매핑한다. 상세 화면의 `MemoComposeViewModel`은 읽기·편집 상태와 저장 결과를 관리한다. UIKit 상세 화면은 완료 시 쓰기 성공을 확인하고 읽기 모드로 전환하며, 부모 navigation controller에서 실제로 제거될 때 편집 중인 변경을 한 번 저장한다. 뒤로 가기 자동 저장이 실패하면 `MemoComposeViewModel`이 제목·본문 원문·캐릭터·고정 상태를 `MemoDraftStore`에 메모별로 보관한다. `DIContainer`가 장면 수명 동안 같은 저장소를 주입하므로 목록을 다시 만들어도 목록의 알림 또는 임시 메모 메뉴에서 입력을 복원할 수 있다. 기존 메모의 목록 행은 저장된 내용을 읽기 모드로 열고 임시 입력은 기존 UUID로 재시도한다. 최초 저장 이후의 실패 초안은 저장된 메모의 UUID로 관리한다. 편집 저장이나 해당 메모 삭제가 영속 저장소에서 성공하면 관련 임시 메모를 정리한다. 새 메모 저장 뒤 목록 조회가 실패하면 저장소가 반환한 메모를 목록에 반영한다. 메모 수정이 성공하면 저장소가 실제 수정 시각을 포함한 메모를 반환한다. 목록 ViewModel은 UUID로 해당 항목을 반영하고 수정 시각과 활성 검색 조건으로 목록을 다시 구성한다. 고정 상태만 변경할 때는 `updatedAt`을 유지하고 동기화용 `pinUpdatedAt`만 별도 갱신한다. Markdown 서식은 읽기 화면에서만 적용한다. 수동 `.tk8memos` export/import는 모든 사용자에게 무료로 제공되며, import는 UUID가 같은 메모 중 가져온 `updatedAt`이 더 최신인 항목만 갱신하고 실패 시 해당 작업의 삽입과 수정을 취소한다.
+
+`TK8 Pro`(`remove_ad` 비소모품) 검증 권한(`.adFree`)이 확인되면 `DIContainer`가 조립한 공유 `MemoCloudSyncService`가 iOS 17 `CKSyncEngine`(`CloudKitMemoSyncTransport`, Private DB `iCloud.com.moongoon.TK8`, custom zone `MemoZone`, record type `Memo`)을 통해 Core Data `MemoEntity`만 양방향 자동 동기화한다(`CharacterEntity`/`MoveEntity`는 동기화 대상에서 제외). `TK8.entitlements`와 `Info.plist`의 `UIBackgroundModes: remote-notification`으로 Silent Push를 수신하며, 앱 foreground 복귀·로컬 편집/import·수동 `지금 동기화`로 fallback한다. 최초 동기화는 UUID Union 병합을 수행하고, 충돌 시 본문/제목/캐릭터는 `updatedAt` LWW, 핀 전용 변경은 `pinUpdatedAt` 필드 단위 LWW(`MemoCloudSyncMerge`)로 병합한다. 오프라인 삭제는 `pendingDeleteIDs`에 영속 저장했다가 연결 복구 시 전파하며, iCloud 계정 전환(`.switchAccounts`) 시 `stateSerialization`·`cloudSystemFields`·대기 큐를 초기화하고 새 계정과 재동기화한다. 원격 변경 도착 시 `MemoComposeViewController`가 편집 중이면 입력 중인 내용을 덮어쓰지 않고 보존하며, 읽기 모드에서는 최신 내용으로 갱신하거나 원격 삭제된 메모에서 목록으로 안전하게 복귀한다. 환불(`.notPurchased`)·권한 미확인(`.unknown`/`.checking`)·설정 토글 OFF 시 동기화를 즉시 중단하며 로컬 Core Data와 iCloud 데이터를 자동 삭제하지 않는다.
+
+`FileMemoRecoverySnapshotStore`는 `MemoBackupCodec` 포맷으로 기기 로컬 `Application Support/MemoSyncSnapshots/`(`isExcludedFromBackup = true`, CloudKit 미업로드)에 ① 최초 동기화 직전(`before_initial_sync`), ② 원격 동기화가 기존 로컬 메모를 덮어쓰거나 삭제하기 직전(`before_remote_change`), ③ 복구 지점 복원 실행 직전(`before_restore`)에 자동 스냅샷을 저장하고 30일 경과분 및 최근 20개 초과분을 자동 정리한다. 사용자는 `설정 → iCloud 메모 동기화 → 복구 지점`(`MemoRecoverySnapshotListViewController` → `MemoRecoverySnapshotDetailViewController`)에서 스냅샷 목록과 내부 메모를 미리 보고 개별 메모 복원 또는 전체 병합 복원을 실행할 수 있다. 복원은 스냅샷 이후 새로 작성된 메모를 보존하고, 복원된 메모의 `updatedAt`과 `pinUpdatedAt`을 현재 시각으로 갱신(기존 `cloudSystemFields` 유지)한 뒤 `MemoCloudSyncService.notifyMemosRestored`를 통해 목록 갱신과 iCloud 재동기화를 즉시 반영한다. 테스트 호스트(`XCTestConfigurationFilePath` 존재)에서는 `DIContainer`가 `NoOpMemoCloudSyncTransport`와 `NoOpMemoRecoverySnapshotStore`를 주입해 네트워크와 디스크 오염을 차단한다.
 
 ### 9. 프레임 데이터 운영 흐름
 
@@ -292,7 +301,7 @@ frame_data_version 증가
 
 ## 테스트와 검증 경계
 
-- `TK8Tests`: 모델 decoding/hash, command tokenization, 한/영 번역, 기술 필터, move-video URL 인코딩·매핑·늦은 metadata 응답, 영상 URL 취소/재시도·비활성화·player 유지·상세 작은 화면/Dynamic Type 레이아웃, 메모 CRUD와 백업 merge, StoreKit 광고 제거 권한·구매/복원/환불·광고 차단, Analytics 이벤트 계약·검색 디바운스·저장 판정, 배너 및 하단 네이티브 광고 정책·실패·늦은 SDK 응답·SDK 노출 중복 제거·작은 화면 레이아웃을 검증한다.
+- `TK8Tests`: 모델 decoding/hash, command tokenization, 한/영 번역, 기술 필터, move-video URL 인코딩·매핑·늦은 metadata 응답, 영상 URL 취소/재시도·비활성화·player 유지·상세 작은 화면/Dynamic Type 레이아웃, 메모 CRUD와 백업 merge, `MemoCloudSyncTests`(권한 게이팅·최초 병합·충돌/핀 LWW·오프라인 삭제·계정 전환·편집 보호·import 연동), `MemoCloudSyncUITests`(설정·메모 메뉴 진입점/업셀·상태 문구·작은 화면 Dynamic Type), `MemoRecoverySnapshotTests`(자동 캡처·30일/20개 정리·개별/전체 병합 복원·CloudKit 재동기화·미리보기 UI), StoreKit `TK8 Pro` 권한·구매/복원/환불·광고 차단, Analytics 이벤트 계약·검색 디바운스·저장 판정, 배너 및 하단 네이티브 광고 정책·실패·늦은 SDK 응답·SDK 노출 중복 제거·작은 화면 레이아웃을 검증한다.
 - `TK8UITests`: 시뮬레이터의 Debug 앱에서 메모 자동 저장 실패를 재현한다. 첫 쓰기를 거절하는 메모 저장소를 테스트 실행 인자로 주입하고 UIKit 알림의 실제 버튼 탭, 목록 복귀, 임시 메모 재진입을 확인한다. 실행에는 `TK8UITests` 공유 scheme을 사용한다.
 - `SupabaseAPITests`: `Character.swift`, `Move.swift`, `SupabaseManageable.swift`, 버전 모델을 테스트 target의 파일 동기화 예외로 직접 포함하고 mock을 사용해 Supabase adapter 경계를 검증한다. 앱 모듈 import에 의존하지 않아 앱의 Firebase/기타 패키지 의존성이 경계 테스트에 전파되지 않는다.
 - CI의 `swift.yml`은 SPM 의존성을 해석하고 `Tekken8 Frame Data` scheme을 Simulator 대상으로 clean build한다. 현재 workflow에는 테스트 실행 단계가 별도로 없다.

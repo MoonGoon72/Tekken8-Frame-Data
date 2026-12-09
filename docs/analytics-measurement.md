@@ -16,6 +16,8 @@ Firebase의 자동 `screen_view` swizzling은 `Info.plist`의 `FirebaseAutomatic
 | `memo_list` | `MemoListViewController.viewDidAppear` |
 | `memo_compose` | `MemoComposeViewController.viewDidAppear` |
 | `settings` | `SettingViewController.viewDidAppear` |
+| `memo_icloud_settings` | `MemoCloudSyncSettingsViewController.viewDidAppear` |
+| `memo_recovery_snapshots` | `MemoRecoverySnapshotListViewController.viewDidAppear` |
 | `character_select` | `CharacterSelectViewController.viewDidAppear` |
 | `move_filter` | `FilterView.onAppear` |
 | `onboarding` | `OnboardingViewController.viewDidAppear` |
@@ -47,6 +49,10 @@ Firebase의 자동 `screen_view` swizzling은 `Info.plist`의 `FirebaseAutomatic
 | `banner_ad_load_failed` | SDK가 현재 화면의 배너 요청 실패를 알릴 때 | `ad_placement`, `ad_error_code` |
 | `native_ad_impression` | SDK가 기술표 네이티브 카드의 impression을 실제 기록할 때 | `ad_placement`, `ad_format=native` |
 | `native_ad_load_failed` | SDK가 현재 기술표 네이티브 카드 요청 실패를 알릴 때 | `ad_placement`, `ad_error_code` |
+| `memo_icloud_upsell_tapped` | 무료 사용자가 설정 또는 메모 목록 `...` 메뉴에서 `TK8 Pro` 업셀을 탭할 때 | `entry_source`=`settings`\|`memo_menu` |
+| `memo_icloud_sync_toggled` | `TK8 Pro` 사용자가 설정에서 iCloud 메모 동기화 토글을 변경할 때 | `enabled` (`true`/`false`, SDK 정수 1/0) |
+| `memo_icloud_sync_failed` | iCloud 동기화 실패 또는 계정 미로그인 상태에 진입할 때(동일 오류 코드 연속 중복 제거) | `failure_code`=`no_account`\|`quota_exceeded`\|`network`\|`sync_error` |
+| `memo_snapshot_restored` | 복구 지점에서 메모 복원이 Core Data에 실제로 성공한 직후 | `restore_scope`=`single`\|`all` |
 
 `character_id`는 사용자 입력이 아닌 Supabase 캐릭터의 영문 이름을 소문자로 정규화한 안정 식별자다. `search_scope` 값은 `character_list`, `move_list`, `memo_list` 중 하나다.
 
@@ -78,6 +84,10 @@ Firebase의 자동 `screen_view` swizzling은 `Info.plist`의 `FirebaseAutomatic
 
 작성 시작은 새 메모 진입과 기존 메모 편집 진입을 `memo_mode`로 구분한다. 저장 성공은 실제 repository 쓰기가 끝난 뒤 기록한다. 새 메모 저장 뒤 목록 조회가 실패하면 저장소가 반환한 메모를 목록에 반영하고, 저장 실패로 중복 기록하지 않는다. 기존 메모는 수정이 끝나면 저장소가 반환한 메모를 목록에 반영한다. 완료 버튼 탭 자체는 성공이 아니다. 빈 메모로 나가는 경우와 변경 없는 편집을 마치는 경우는 각각 `memo_save_skipped`로 구분한다. 저장 시도 오류율의 분모에서는 제외하지만, 메모 생성 CVR에서는 작성 시작 세션을 분모에 유지한다. 뒤로 가기가 완료되어 상세 화면이 navigation controller에서 제거될 때 저장하므로 취소된 interactive pop은 저장하지 않는다. 동일한 dismiss 저장은 1회 처리한다.
 
+### iCloud 메모 동기화 및 복구 지점
+
+iCloud 동기화 및 복구 지점 이벤트에는 메모 제목·본문, 캐릭터명, 메모 UUID, Apple/iCloud 계정 식별자, 스냅샷 파일 경로, CloudKit 오류 원문을 전송하지 않는다. `memo_icloud_sync_failed`는 거친 분류 코드(`no_account`, `quota_exceeded`, `network`, `sync_error`)만 전송하며, 정상(`idle`)·비활성(`disabled`)·잠금(`locked`)으로 전환되거나 다른 오류 코드가 발생하기 전까지 동일한 코드의 연속 기록을 중복 제거한다. `memo_snapshot_restored`는 `MemoRepository.restore`가 Core Data에 실제로 커밋된 직후에만 기록하며 실패 시 기록하지 않는다.
+
 ## 지표 정의
 
 세션 퍼널은 GA4 사용자/세션 및 이벤트 순서를 사용해 계산한다. 전체 이벤트 횟수를 단순히 나누지 않는다.
@@ -96,9 +106,9 @@ Firebase의 자동 `screen_view` swizzling은 `Info.plist`의 `FirebaseAutomatic
 
 Firebase Console의 Analytics > Custom Definitions에서 실제 보고서에 사용할 항목만 등록한다. `screen_view`의 Firebase 기본 화면 매개변수는 별도 등록 대상이 아니다.
 
-- 맞춤 측정기준: `search_scope`, `character_id`, `memo_mode`, `failure_code`, `reason`, `ad_placement`, `ad_format`
+- 맞춤 측정기준: `search_scope`, `character_id`, `memo_mode`, `failure_code`, `reason`, `ad_placement`, `ad_format`, `entry_source`, `restore_scope`
 - 맞춤 측정항목: `query_length`, `result_count`, `move_count`, `active_filter_count`, `section_count`, `attribute_count`, `previous_active_filter_count`, `ad_error_code`
-- `startup_range_active`, `guard_range_active`는 SDK에 정수 0/1로 전송하며 보고서에서 비교하려면 이벤트 범위 맞춤 측정기준으로 등록한다.
+- `startup_range_active`, `guard_range_active`, `enabled`는 SDK에 정수 0/1로 전송하며 보고서에서 비교하려면 이벤트 범위 맞춤 측정기준으로 등록한다.
 
 등록 전후에 이벤트 이름·매개변수 철자와 범위를 이 문서 및 코드의 생성자와 함께 검토한다. BigQuery export와 대시보드는 1차 계측에 포함하지 않으며, 실제 데이터가 누적된 뒤 후속 작업으로 구성한다.
 

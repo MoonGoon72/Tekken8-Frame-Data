@@ -18,6 +18,7 @@ enum TK8AnalyticsScreen: String, Equatable {
     case moveFilter = "move_filter"
     case settings
     case memoICloudSettings = "memo_icloud_settings"
+    case memoRecoverySnapshots = "memo_recovery_snapshots"
     case characterSelect = "character_select"
     case onboarding
 }
@@ -25,6 +26,11 @@ enum TK8AnalyticsScreen: String, Equatable {
 enum TK8AnalyticsMemoSyncUpsellSource: String, Equatable {
     case settings = "settings"
     case memoMenu = "memo_menu"
+}
+
+enum TK8AnalyticsMemoSnapshotRestoreScope: String, Equatable {
+    case single = "single"
+    case all = "all"
 }
 
 enum TK8AnalyticsSearchScope: String, Equatable {
@@ -232,6 +238,12 @@ struct TK8AnalyticsEvent: Equatable {
     static func memoICloudSyncFailed(failureCode: MemoCloudSyncFailureCode) -> Self {
         Self(name: "memo_icloud_sync_failed", parameters: [
             "failure_code": .string(failureCode.rawValue)
+        ])
+    }
+
+    static func memoSnapshotRestored(scope: TK8AnalyticsMemoSnapshotRestoreScope) -> Self {
+        Self(name: "memo_snapshot_restored", parameters: [
+            "restore_scope": .string(scope.rawValue)
         ])
     }
 }

@@ -13,6 +13,15 @@ protocol MemoRepository {
     func update(memo: Memo) throws -> Memo?
     func delete(memo: Memo) throws
     func upsert(memos: [Memo]) throws -> MemoImportResult
+    @discardableResult
+    func restore(memos: [Memo], restoredAt: Date) throws -> [Memo]
+}
+
+extension MemoRepository {
+    @discardableResult
+    func restore(memos: [Memo]) throws -> [Memo] {
+        try restore(memos: memos, restoredAt: Date())
+    }
 }
 
 final class DefaultMemoRepository: MemoRepository {
@@ -70,12 +79,12 @@ final class DefaultMemoRepository: MemoRepository {
                     if !insertedEntities.contains(entity) {
                         updatedEntities.insert(entity)
                     }
-                    apply(memo, to: entity, preserveUpdatedAt: true)
+                    apply(memo, to: entity, timestamp: memo.updatedAt)
                     changedIDs.append(memo.id)
                     updatedCount += 1
                 } else {
                     let entity = MemoEntity(context: context)
-                    apply(memo, to: entity, preserveUpdatedAt: true)
+                    apply(memo, to: entity, timestamp: memo.updatedAt)
                     insertedEntities.insert(entity)
                     changedIDs.append(memo.id)
                     insertedCount += 1
@@ -95,6 +104,44 @@ final class DefaultMemoRepository: MemoRepository {
             updatedCount: updatedCount,
             skippedCount: skippedCount
         )
+    }
+
+    @discardableResult
+    func restore(memos: [Memo], restoredAt: Date) throws -> [Memo] {
+        guard !memos.isEmpty else { return [] }
+        let context = coreDataManager.context
+        var insertedEntities = Set<MemoEntity>()
+        var updatedEntities = Set<MemoEntity>()
+        var restoredEntities: [MemoEntity] = []
+
+        do {
+            for memo in memos {
+                if let entity = try fetchMemoEntity(id: memo.id) {
+                    if !insertedEntities.contains(entity) {
+                        updatedEntities.insert(entity)
+                    }
+                    // Preserve existing cloudSystemFields so CloudKit updates cleanly.
+                    apply(memo, to: entity, timestamp: restoredAt)
+                    restoredEntities.append(entity)
+                } else {
+                    let entity = MemoEntity(context: context)
+                    apply(memo, to: entity, timestamp: restoredAt)
+                    insertedEntities.insert(entity)
+                    restoredEntities.append(entity)
+                }
+            }
+            try coreDataManager.saveContext()
+        } catch {
+            insertedEntities.forEach { context.delete($0) }
+            updatedEntities.forEach { context.refresh($0, mergeChanges: false) }
+            throw error
+        }
+
+        let restoredMemos = restoredEntities.map(makeMemo(from:))
+        for memo in restoredMemos {
+            onLocalChange?(.updated(memo.id))
+        }
+        return restoredMemos
     }
     
     func fetchMemos() throws -> [Memo] {
@@ -177,8 +224,7 @@ final class DefaultMemoRepository: MemoRepository {
         return memo.updatedAt > updatedAt
     }
 
-    private func apply(_ memo: Memo, to entity: MemoEntity, preserveUpdatedAt: Bool) {
-        let timestamp = preserveUpdatedAt ? memo.updatedAt : Date()
+    private func apply(_ memo: Memo, to entity: MemoEntity, timestamp: Date) {
         entity.id = memo.id
         entity.characterNameEN = memo.characterName
         entity.title = memo.title

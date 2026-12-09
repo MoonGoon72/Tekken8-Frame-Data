@@ -20,6 +20,10 @@ final class DIContainer {
     @MainActor private lazy var purchases = AdRemovalPurchaseService(store: StoreKitAdRemovalStore())
     @MainActor private lazy var adRemovalPriceCampaign = AdRemovalPriceCampaign.load()
     @MainActor private lazy var ads = BannerAdService(purchases: purchases)
+    @MainActor private lazy var memoRecoverySnapshotStore: any MemoRecoverySnapshotStoring =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? FileMemoRecoverySnapshotStore()
+            : NoOpMemoRecoverySnapshotStore()
     @MainActor private lazy var memoCloudSync = MemoCloudSyncService(
         purchases: purchases,
         storage: CoreDataMemoSyncStorage(coreDataManager: coreDataManager),
@@ -27,6 +31,7 @@ final class DIContainer {
             ? CloudKitMemoSyncTransport()
             : NoOpMemoCloudSyncTransport(),
         preferences: UserDefaultsMemoCloudSyncPreferenceStore(manager: userDefaultsManager),
+        snapshotStore: memoRecoverySnapshotStore,
         analytics: analytics
     )
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
@@ -56,8 +61,39 @@ final class DIContainer {
     @MainActor func makeMemoCloudSyncSettingsViewController() -> MemoCloudSyncSettingsViewController {
         MemoCloudSyncSettingsViewController(
             viewModel: makeMemoCloudSyncSettingsViewModel(),
-            makePurchaseNotice: { [self] in makePurchaseNoticeViewController() }
+            makePurchaseNotice: { [self] in makePurchaseNoticeViewController() },
+            makeRecoverySnapshots: { [self] in makeMemoRecoverySnapshotListViewController() }
         )
+    }
+
+    @MainActor func makeMemoRecoverySnapshotListViewController() -> MemoRecoverySnapshotListViewController {
+        let repository = makeMemoRepository()
+        let listViewModel = MemoRecoverySnapshotListViewModel(
+            snapshotStore: memoRecoverySnapshotStore,
+            analytics: analytics
+        )
+        return MemoRecoverySnapshotListViewController(
+            viewModel: listViewModel,
+            makeDetailViewController: { [self] snapshot in
+                let detailViewModel = MemoRecoverySnapshotDetailViewModel(
+                    snapshot: snapshot,
+                    snapshotStore: memoRecoverySnapshotStore,
+                    memoRepository: repository,
+                    syncService: memoCloudSync,
+                    analytics: analytics
+                )
+                return MemoRecoverySnapshotDetailViewController(viewModel: detailViewModel)
+            }
+        )
+    }
+
+    @MainActor private func makeMemoRepository() -> DefaultMemoRepository {
+        let syncService = memoCloudSync
+        return DefaultMemoRepository(coreDataManager: coreDataManager) { change in
+            Task { @MainActor [weak syncService] in
+                syncService?.handleLocalChange(change)
+            }
+        }
     }
 
     @MainActor func makeSettingViewController() -> SettingViewController {
@@ -144,11 +180,7 @@ final class DIContainer {
 
     @MainActor func makeMemoListViewController(characterListViewModel: any CharacterSelectable) -> MemoListViewController {
         let syncService = memoCloudSync
-        let repository = DefaultMemoRepository(coreDataManager: coreDataManager) { change in
-            Task { @MainActor [weak syncService] in
-                syncService?.handleLocalChange(change)
-            }
-        }
+        let repository = makeMemoRepository()
         let controller = makeMemoListViewController(
             characterListViewModel: characterListViewModel,
             repository: repository,

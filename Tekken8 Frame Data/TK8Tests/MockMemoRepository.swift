@@ -65,4 +65,19 @@ final class MockMemoRepository: MemoRepository {
             skippedCount: skippedCount
         )
     }
+
+    func restore(memos: [Memo], restoredAt: Date) throws -> [Memo] {
+        if let error = saveError { throw error }
+        var restored: [Memo] = []
+        for var memo in memos {
+            memo.updatedAt = restoredAt
+            if let index = self.memos.firstIndex(where: { $0.id == memo.id }) {
+                self.memos[index] = memo
+            } else {
+                self.memos.append(memo)
+            }
+            restored.append(memo)
+        }
+        return restored
+    }
 }

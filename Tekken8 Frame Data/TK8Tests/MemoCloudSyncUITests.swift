@@ -369,6 +369,8 @@ private final class UITestMemoCloudSyncService: MemoCloudSyncing {
         syncNowCount += 1
         stateSubject.send(.idle(lastSyncedAt: Date()))
     }
+
+    func notifyMemosRestored(_ ids: [UUID]) async {}
 }
 
 @MainActor

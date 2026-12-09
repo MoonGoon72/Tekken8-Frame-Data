@@ -184,6 +184,17 @@ final class AnalyticsTests: XCTestCase {
         let failed = TK8AnalyticsEvent.memoICloudSyncFailed(failureCode: .quotaExceeded)
         XCTAssertEqual(failed.name, "memo_icloud_sync_failed")
         XCTAssertEqual(failed.parameters, ["failure_code": .string("quota_exceeded")])
+
+        let recoveryScreen = TK8AnalyticsEvent.screenViewed(.memoRecoverySnapshots)
+        XCTAssertEqual(recoveryScreen.parameters["firebase_screen"], .string("memo_recovery_snapshots"))
+
+        let restoredSingle = TK8AnalyticsEvent.memoSnapshotRestored(scope: .single)
+        XCTAssertEqual(restoredSingle.name, "memo_snapshot_restored")
+        XCTAssertEqual(restoredSingle.parameters, ["restore_scope": .string("single")])
+
+        let restoredAll = TK8AnalyticsEvent.memoSnapshotRestored(scope: .all)
+        XCTAssertEqual(restoredAll.name, "memo_snapshot_restored")
+        XCTAssertEqual(restoredAll.parameters, ["restore_scope": .string("all")])
     }
 
     func test_memoSaveDecisionDistinguishesCreateUpdateAndSkippedChanges() {

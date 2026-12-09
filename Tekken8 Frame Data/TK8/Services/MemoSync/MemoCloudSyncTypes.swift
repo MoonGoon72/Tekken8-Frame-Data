@@ -15,6 +15,17 @@ struct SyncedMemoPayload: Equatable, Sendable {
     var updatedAt: Date
     var pinUpdatedAt: Date?
     var cloudSystemFields: Data?
+
+    var memo: Memo {
+        Memo(
+            id: id,
+            characterName: characterName,
+            title: title,
+            body: body,
+            isPinned: isPinned,
+            updatedAt: updatedAt
+        )
+    }
 }
 
 enum MemoLocalChange: Equatable, Sendable {

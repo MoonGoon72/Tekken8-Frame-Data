@@ -32,5 +32,19 @@ final class MemoAutosaveUITestRepository: MemoRepository {
     func upsert(memos: [Memo]) throws -> MemoImportResult {
         throw CocoaError(.featureUnsupported)
     }
+
+    func restore(memos: [Memo], restoredAt: Date) throws -> [Memo] {
+        var restored: [Memo] = []
+        for var memo in memos {
+            memo.updatedAt = restoredAt
+            if let index = self.memos.firstIndex(where: { $0.id == memo.id }) {
+                self.memos[index] = memo
+            } else {
+                self.memos.append(memo)
+            }
+            restored.append(memo)
+        }
+        return restored
+    }
 }
 #endif

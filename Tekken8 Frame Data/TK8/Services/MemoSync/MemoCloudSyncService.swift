@@ -25,10 +25,12 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
     private let storage: any MemoSyncStorage
     private let transport: any MemoCloudSyncTransport
     private let preferences: any MemoCloudSyncPreferenceStore
+    private let analytics: AnalyticsClient
 
     private var subscriptions = Set<AnyCancellable>()
     private var isTransportRunning = false
     private var isObserving = false
+    private var lastLoggedFailureCode: MemoCloudSyncFailureCode?
 
     var isUserSyncEnabled: Bool {
         preferences.isSyncEnabled
@@ -39,12 +41,14 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
         storage: any MemoSyncStorage,
         transport: any MemoCloudSyncTransport,
         preferences: any MemoCloudSyncPreferenceStore,
+        analytics: AnalyticsClient = NoOpAnalyticsClient(),
         startsAutomatically: Bool = true
     ) {
         self.purchases = purchases
         self.storage = storage
         self.transport = transport
         self.preferences = preferences
+        self.analytics = analytics
         self.syncState = preferences.isSyncEnabled ? .locked : .disabled
         self.transport.delegate = self
 
@@ -183,17 +187,37 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
         case .syncCompleted(let date):
             preferences.lastSyncedAt = date
             if isTransportRunning {
-                syncState = .idle(lastSyncedAt: date)
+                updateSyncState(.idle(lastSyncedAt: date))
             }
 
         case .syncFailed(let code):
             if isTransportRunning {
-                syncState = .error(code)
+                updateSyncState(.error(code))
             }
         }
     }
 
     // MARK: - Private lifecycle & merge logic
+
+    private func updateSyncState(_ next: MemoCloudSyncState) {
+        syncState = next
+        switch next {
+        case .error(let code):
+            if lastLoggedFailureCode != code {
+                lastLoggedFailureCode = code
+                analytics.log(.memoICloudSyncFailed(failureCode: code))
+            }
+        case .accountUnavailable(.noAccount):
+            if lastLoggedFailureCode != .noAccount {
+                lastLoggedFailureCode = .noAccount
+                analytics.log(.memoICloudSyncFailed(failureCode: .noAccount))
+            }
+        case .idle, .disabled, .locked:
+            lastLoggedFailureCode = nil
+        case .syncing, .accountUnavailable:
+            break
+        }
+    }
 
     private func reconcileActivation(entitlement: AdRemovalEntitlement) async {
         guard preferences.isSyncEnabled else {
@@ -201,7 +225,7 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
                 isTransportRunning = false
                 await transport.stop()
             }
-            syncState = .disabled
+            updateSyncState(.disabled)
             return
         }
 
@@ -210,7 +234,7 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
                 isTransportRunning = false
                 await transport.stop()
             }
-            syncState = .locked
+            updateSyncState(.locked)
             return
         }
 
@@ -218,11 +242,11 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
 
         let accountStatus = await transport.accountStatus()
         guard accountStatus == .available else {
-            syncState = .accountUnavailable(accountStatus)
+            updateSyncState(.accountUnavailable(accountStatus))
             return
         }
 
-        syncState = .syncing
+        updateSyncState(.syncing)
         isTransportRunning = true
         await transport.start(stateSerialization: preferences.stateSerialization)
 
@@ -242,9 +266,9 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
             try await transport.fetchChanges()
             let now = Date()
             preferences.lastSyncedAt = now
-            syncState = .idle(lastSyncedAt: now)
+            updateSyncState(.idle(lastSyncedAt: now))
         } catch {
-            syncState = .error(mapFailureCode(error))
+            updateSyncState(.error(mapFailureCode(error)))
         }
     }
 
@@ -259,7 +283,7 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
     }
 
     private func performSyncCycle() async {
-        syncState = .syncing
+        updateSyncState(.syncing)
         do {
             try await transport.fetchChanges()
             let changes = makePendingChanges()
@@ -270,9 +294,9 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
             let now = Date()
             preferences.hasCompletedInitialSync = true
             preferences.lastSyncedAt = now
-            syncState = .idle(lastSyncedAt: now)
+            updateSyncState(.idle(lastSyncedAt: now))
         } catch {
-            syncState = .error(mapFailureCode(error))
+            updateSyncState(.error(mapFailureCode(error)))
         }
     }
 
@@ -360,7 +384,7 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
             await applyFetchedRecords(serverRecordsToMerge)
         }
         if let nonConflictError, isTransportRunning {
-            syncState = .error(nonConflictError)
+            updateSyncState(.error(nonConflictError))
         }
     }
 
@@ -371,7 +395,7 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
                 isTransportRunning = false
                 await transport.stop()
             }
-            syncState = .accountUnavailable(.noAccount)
+            updateSyncState(.accountUnavailable(.noAccount))
 
         case .switchAccounts:
             if isTransportRunning {

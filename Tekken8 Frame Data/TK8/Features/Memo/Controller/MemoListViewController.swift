@@ -23,6 +23,10 @@ final class MemoListViewController: BaseViewController {
     private var hasLoadedMemos = false
     private let draftStore: MemoDraftStore
     private var pendingAutosaveFailure: UUID?
+    private let memoCloudSync: (any MemoCloudSyncing)?
+    private let purchases: (any AdRemovalPurchasing)?
+    var onOpenICloudSyncSettings: (() -> Void)?
+    var onOpenUpgrade: (() -> Void)?
 
     private let makeMemoComposeViewController: MemoComposeFactory
 
@@ -31,6 +35,10 @@ final class MemoListViewController: BaseViewController {
         characterListViewModel: any CharacterSelectable,
         analytics: AnalyticsClient,
         draftStore: MemoDraftStore,
+        memoCloudSync: (any MemoCloudSyncing)? = nil,
+        purchases: (any AdRemovalPurchasing)? = nil,
+        onOpenICloudSyncSettings: (() -> Void)? = nil,
+        onOpenUpgrade: (() -> Void)? = nil,
         makeMemoComposeViewController: @escaping (Memo?, MemoDraft?) -> MemoComposeViewController
     ) {
         self.memoListView = MemoListView()
@@ -39,6 +47,10 @@ final class MemoListViewController: BaseViewController {
         self.characterListViewModel = characterListViewModel
         self.analytics = analytics
         self.draftStore = draftStore
+        self.memoCloudSync = memoCloudSync
+        self.purchases = purchases
+        self.onOpenICloudSyncSettings = onOpenICloudSyncSettings
+        self.onOpenUpgrade = onOpenUpgrade
         searchAnalyticsTracker = SearchAnalyticsTracker(
             scope: .memoList,
             analytics: analytics
@@ -79,6 +91,19 @@ final class MemoListViewController: BaseViewController {
         memoViewModel.$filteredMemos
             .sink { [weak self] memos in
                 self?.updateSnapshot(for: memos)
+            }
+            .store(in: &subscriptionSet)
+        memoCloudSync?.syncStatePublisher
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.composeRightBarButtons() }
+            }
+            .store(in: &subscriptionSet)
+        purchases?.statePublisher
+            .map(\.entitlement)
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.composeRightBarButtons() }
             }
             .store(in: &subscriptionSet)
     }
@@ -255,6 +280,13 @@ final class MemoListViewController: BaseViewController {
             let items = [exportAllMemos, importMemos, multiSelect]
             return items
         }()
+        let menuChildren: [UIMenuElement] = {
+            var elements: [UIMenuElement] = menuItems
+            if let syncMenu = makeICloudSyncMenuSection() {
+                elements.append(syncMenu)
+            }
+            return elements
+        }()
         let composeButton = UIBarButtonItem(
             image: UIImage(systemName: "square.and.pencil"),
             style: .plain,
@@ -264,8 +296,9 @@ final class MemoListViewController: BaseViewController {
         composeButton.accessibilityIdentifier = "memo.list.compose"
         let ellipsisButton = UIBarButtonItem(
             image: UIImage(systemName: "ellipsis"),
-            menu: UIMenu(options: .displayInline, children: menuItems)
+            menu: UIMenu(options: .displayInline, children: menuChildren)
         )
+        ellipsisButton.accessibilityIdentifier = "memo.list.more"
         let doneButton = UIBarButtonItem(
             image: UIImage(systemName: "checkmark.circle"),
             style: .plain,
@@ -294,6 +327,56 @@ final class MemoListViewController: BaseViewController {
                 buttons.insert(draftsButton, at: 1)
             }
             navigationItem.rightBarButtonItems = buttons
+        }
+    }
+
+    private func makeICloudSyncMenuSection() -> UIMenu? {
+        guard let memoCloudSync else { return nil }
+        if purchases?.state.entitlement == .adFree {
+            let statusText = memoSyncMenuStatusText(for: memoCloudSync.syncState)
+            let canManualSync = memoCloudSync.isUserSyncEnabled && memoCloudSync.syncState != .syncing
+            let syncNow = UIAction(
+                title: "Sync Now".localized(),
+                image: UIImage(systemName: "arrow.triangle.2.circlepath"),
+                attributes: canManualSync ? [] : .disabled
+            ) { [weak self] _ in
+                Task { await self?.memoCloudSync?.syncNow() }
+            }
+            let syncSettings = UIAction(
+                title: "iCloud Sync Settings".localized(),
+                image: UIImage(systemName: "icloud")
+            ) { [weak self] _ in
+                self?.onOpenICloudSyncSettings?()
+            }
+            return UIMenu(
+                title: String(format: "iCloud Sync · %@".localized(), statusText),
+                options: .displayInline,
+                children: [syncNow, syncSettings]
+            )
+        } else {
+            let locked = UIAction(
+                title: "iCloud Memo Sync (TK8 Pro)".localized(),
+                image: UIImage(systemName: "lock.icloud")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.analytics.log(.memoICloudUpsellTapped(source: .memoMenu))
+                self.onOpenUpgrade?()
+            }
+            return UIMenu(options: .displayInline, children: [locked])
+        }
+    }
+
+    private func memoSyncMenuStatusText(for state: MemoCloudSyncState) -> String {
+        switch state {
+        case .disabled: return "Off".localized()
+        case .locked: return "TK8 Pro".localized()
+        case .syncing: return "Syncing…".localized()
+        case .idle: return "On".localized()
+        case .accountUnavailable: return "iCloud unavailable".localized()
+        case .error(.network): return "Waiting for network".localized()
+        case .error(.quotaExceeded): return "iCloud storage full".localized()
+        case .error(.noAccount): return "iCloud unavailable".localized()
+        case .error(.syncError): return "Attention needed".localized()
         }
     }
 

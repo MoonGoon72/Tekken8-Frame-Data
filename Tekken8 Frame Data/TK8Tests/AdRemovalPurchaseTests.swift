@@ -409,7 +409,7 @@ final class AdRemovalPurchaseTests: XCTestCase {
         controller.loadViewIfNeeded()
         let table = (controller.view as! SettingTableView).tableView
         XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 0), 1)
-        XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 1), 2)
+        XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 1), 3)
         let cell = controller.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
         let content = cell.contentConfiguration as! UIListContentConfiguration
         XCTAssertEqual(content.text, "TK8 Pro".localized())
@@ -618,7 +618,7 @@ final class AdRemovalPurchaseTests: XCTestCase {
             table.layoutIfNeeded()
             XCTAssertEqual(table.numberOfSections, 2)
             XCTAssertEqual(table.numberOfRows(inSection: 0), 1)
-            XCTAssertEqual(table.numberOfRows(inSection: 1), 2)
+            XCTAssertEqual(table.numberOfRows(inSection: 1), 3)
             XCTAssertTrue(table.isScrollEnabled)
             if category.isAccessibilityCategory {
                 table.scrollToRow(at: IndexPath(row: 0, section: 1), at: .top, animated: false)

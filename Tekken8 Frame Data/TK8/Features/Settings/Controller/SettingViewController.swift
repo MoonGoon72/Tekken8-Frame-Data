@@ -6,7 +6,7 @@ class SettingViewController: BaseViewController {
 
     private let tableView: SettingTableView
     private var settingsSections: [[SettingItem]] {
-        var items: [SettingItem] = [.removeAds, .reportIssue]
+        var items: [SettingItem] = [.removeAds, .iCloudMemoSync, .reportIssue]
         if ads?.privacyOptionsRequired == true { items.append(.adPrivacy) }
         #if DEBUG
         if ads?.configuration.usesMediationTestAds == true { items.append(.adInspector) }
@@ -15,8 +15,10 @@ class SettingViewController: BaseViewController {
     }
     private let ads: BannerAdService?
     private let purchaseViewModel: SettingsPurchaseViewModel
+    private let memoSyncViewModel: MemoCloudSyncSettingsViewModel?
     private let appearance: AppAppearance
     private let makePurchaseNotice: ((SettingsPurchaseViewModel) -> PurchaseNoticeViewController)?
+    private let makeMemoCloudSyncSettings: (() -> MemoCloudSyncSettingsViewController)?
 
     private let analytics: AnalyticsClient
 
@@ -29,11 +31,15 @@ class SettingViewController: BaseViewController {
 
     init(analytics: AnalyticsClient, ads: BannerAdService? = nil, purchaseViewModel: SettingsPurchaseViewModel,
          makePurchaseNotice: ((SettingsPurchaseViewModel) -> PurchaseNoticeViewController)? = nil,
+         memoSyncViewModel: MemoCloudSyncSettingsViewModel? = nil,
+         makeMemoCloudSyncSettings: (() -> MemoCloudSyncSettingsViewController)? = nil,
          appearance: AppAppearance? = nil) {
         self.analytics = analytics
         self.ads = ads
         self.purchaseViewModel = purchaseViewModel
         self.makePurchaseNotice = makePurchaseNotice
+        self.memoSyncViewModel = memoSyncViewModel
+        self.makeMemoCloudSyncSettings = makeMemoCloudSyncSettings
         self.appearance = appearance ?? AppAppearance(repository: DefaultAppThemeRepository(manager: UserDefaultsManager()))
         tableView = SettingTableView()
         
@@ -75,6 +81,15 @@ class SettingViewController: BaseViewController {
         }.store(in: &subscriptionSet)
         ads?.$privacyOptionsRequired.removeDuplicates().sink { [weak self] _ in
             // 값 대입 전에 변경 알림이 오므로 화면 갱신은 다음 메인 큐 작업에서 실행한다.
+            DispatchQueue.main.async { self?.tableView.tableView.reloadData() }
+        }.store(in: &subscriptionSet)
+        memoSyncViewModel?.$syncState.removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.tableView.tableView.reloadData() }
+        }.store(in: &subscriptionSet)
+        memoSyncViewModel?.$entitlement.removeDuplicates().sink { [weak self] _ in
+            DispatchQueue.main.async { self?.tableView.tableView.reloadData() }
+        }.store(in: &subscriptionSet)
+        memoSyncViewModel?.$isSyncEnabled.removeDuplicates().sink { [weak self] _ in
             DispatchQueue.main.async { self?.tableView.tableView.reloadData() }
         }.store(in: &subscriptionSet)
     }
@@ -140,6 +155,8 @@ extension SettingViewController: UITableViewDataSource {
             configuration.secondaryText = purchaseViewModel.state.entitlement == .adFree
                 ? "Active · Ads removed & iCloud sync".localized()
                 : "Ad-free & iCloud memo sync · One-time purchase".localized()
+        } else if item == .iCloudMemoSync {
+            configuration.secondaryText = memoSyncViewModel?.settingsRowSummary ?? "TK8 Pro".localized()
         }
         configuration.secondaryTextProperties.color = .tkSecondaryText
         cell.contentConfiguration = configuration
@@ -198,6 +215,10 @@ extension SettingViewController: UITableViewDelegate {
                 Self.openSupportPage(from: presenter)
             }
             navigationController?.pushViewController(notice, animated: true)
+        case .iCloudMemoSync:
+            guard let controller = makeMemoCloudSyncSettings?(),
+                  navigationController?.topViewController === self else { return }
+            navigationController?.pushViewController(controller, animated: true)
         #if DEBUG
         case .adInspector:
             Task {
@@ -238,6 +259,7 @@ private extension SettingViewController {
         case reportIssue
         case adPrivacy
         case removeAds
+        case iCloudMemoSync
         #if DEBUG
         case adInspector
         #endif
@@ -245,6 +267,7 @@ private extension SettingViewController {
         var title: String {
             switch self {
             case .removeAds: "TK8 Pro".localized()
+            case .iCloudMemoSync: "iCloud memo sync".localized()
             #if DEBUG
             case .adInspector:
                 "Ad Inspector (test)".localized()
@@ -262,6 +285,7 @@ private extension SettingViewController {
             switch self {
             case .appearance: "moon.stars"
             case .removeAds: "sparkles"
+            case .iCloudMemoSync: "icloud"
             case .reportIssue: "bubble.left"
             case .adPrivacy: "hand.raised"
             #if DEBUG
@@ -276,7 +300,7 @@ private extension SettingViewController {
             case .adInspector:
                 true
             #endif
-            case .appearance, .removeAds, .reportIssue, .adPrivacy:
+            case .appearance, .removeAds, .iCloudMemoSync, .reportIssue, .adPrivacy:
                 true
             }
         }

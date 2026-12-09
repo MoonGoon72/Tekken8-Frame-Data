@@ -572,6 +572,23 @@
         }
       }
     },
+    "Attention needed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attention needed"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인 필요"
+          }
+        }
+      }
+    },
     "Attribute" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -589,6 +606,23 @@
         }
       }
     },
+    "Automatically sync memos across your Apple devices with TK8 Pro. Manual .tk8memos backup remains free." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatically sync memos across your Apple devices with TK8 Pro. Manual .tk8memos backup remains free."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TK8 Pro로 Apple 기기 간 메모를 자동으로 동기화할 수 있습니다. 수동 .tk8memos 파일 백업은 계속 무료로 이용할 수 있습니다."
+          }
+        }
+      }
+    },
     "Automatically sync memos across your Apple devices with automatic local recovery snapshots." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -602,6 +636,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "같은 Apple 계정의 기기 간 메모를 자동 동기화하고, 로컬 복구 스냅샷으로 안전하게 보호합니다."
+          }
+        }
+      }
+    },
+    "Available with TK8 Pro" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Available with TK8 Pro"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TK8 Pro에서 이용 가능"
           }
         }
       }
@@ -691,6 +742,23 @@
         }
       }
     },
+    "Check or restore your purchase in TK8 Pro." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check or restore your purchase in TK8 Pro."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TK8 Pro 화면에서 구매를 다시 확인하거나 복원해 주세요."
+          }
+        }
+      }
+    },
     "Check purchases and price again" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -708,6 +776,40 @@
         }
       }
     },
+    "Check your iCloud settings and try syncing again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check your iCloud settings and try syncing again."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS의 iCloud 설정을 확인한 뒤 다시 동기화해 주세요."
+          }
+        }
+      }
+    },
+    "Checking TK8 Pro…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking TK8 Pro…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TK8 Pro 확인 중…"
+          }
+        }
+      }
+    },
     "Checking purchases…" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -721,6 +823,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "구매 확인 중…"
+          }
+        }
+      }
+    },
+    "Checking your purchase status." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking your purchase status."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "구매 상태를 확인하고 있습니다."
+          }
+        }
+      }
+    },
+    "Checking…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checking…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "확인 중…"
           }
         }
       }
@@ -1247,6 +1383,23 @@
         }
       }
     },
+    "Free up iCloud storage in iOS Settings, then tap Sync Now." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Free up iCloud storage in iOS Settings, then tap Sync Now."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iOS 설정에서 iCloud 저장 공간을 확보한 뒤 지금 동기화를 눌러 주세요."
+          }
+        }
+      }
+    },
     "Get TK8 Pro for %@" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1396,6 +1549,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "새 메모 %d개를 추가하고, %d개를 업데이트했으며, %d개는 유지했습니다."
+          }
+        }
+      }
+    },
+    "Last synced: %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Last synced: %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "마지막 동기화: %@"
+          }
+        }
+      }
+    },
+    "Learn about TK8 Pro" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Learn about TK8 Pro"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TK8 Pro 알아보기"
           }
         }
       }
@@ -1570,6 +1757,23 @@
         }
       }
     },
+    "Memos stay saved on this device. Existing iCloud memos are not deleted." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Memos stay saved on this device. Existing iCloud memos are not deleted."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모는 이 기기에 안전하게 보관되며 기존 iCloud 데이터는 삭제되지 않습니다."
+          }
+        }
+      }
+    },
     "Minimum" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -1685,6 +1889,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "이 Apple 계정에서 광고 제거 구매를 찾지 못했습니다."
+          }
+        }
+      }
+    },
+    "Not signed in to iCloud" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Not signed in to iCloud"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud에 로그인되어 있지 않음"
+          }
+        }
+      }
+    },
+    "Off" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Off"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "꺼짐"
+          }
+        }
+      }
+    },
+    "Offline — waiting to sync" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Offline — waiting to sync"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "오프라인 · 연결 시 자동 동기화"
+          }
+        }
+      }
+    },
+    "On" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "On"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "켜짐"
           }
         }
       }
@@ -1821,6 +2093,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "기술명, 커맨드를 입력해주세요."
+          }
+        }
+      }
+    },
+    "Please try again in a moment." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Please try again in a moment."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠시 후 다시 시도해 주세요."
           }
         }
       }
@@ -1968,6 +2257,40 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "범위"
+          }
+        }
+      }
+    },
+    "Ready to sync" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ready to sync"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화 준비 완료"
+          }
+        }
+      }
+    },
+    "Recovery points" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recovery points"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "복구 지점"
           }
         }
       }
@@ -2329,6 +2652,23 @@
         }
       }
     },
+    "Sign in to iCloud in the iOS Settings app to sync your memos." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sign in to iCloud in the iOS Settings app to sync your memos."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "메모를 동기화하려면 iOS 설정 앱에서 iCloud에 로그인해 주세요."
+          }
+        }
+      }
+    },
     "Startup Frame" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2359,6 +2699,91 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "발동 프레임은 0 이상이어야 합니다."
+          }
+        }
+      }
+    },
+    "Sync Now" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync Now"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지금 동기화"
+          }
+        }
+      }
+    },
+    "Sync failed" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sync failed"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화에 실패했습니다"
+          }
+        }
+      }
+    },
+    "Synced with iCloud" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Synced with iCloud"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 동기화 완료"
+          }
+        }
+      }
+    },
+    "Syncing with iCloud…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing with iCloud…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud와 동기화 중…"
+          }
+        }
+      }
+    },
+    "Syncing…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Syncing…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화 중…"
           }
         }
       }
@@ -2618,6 +3043,23 @@
         }
       }
     },
+    "Turning off sync keeps all memos on this device and does not delete iCloud data." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Turning off sync keeps all memos on this device and does not delete iCloud data."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "동기화를 꺼도 기기의 메모는 그대로 유지되며 iCloud에 저장된 데이터는 삭제되지 않습니다."
+          }
+        }
+      }
+    },
     "Type a startup or guard frame value. Search for an exact value, a minimum, a maximum, or a range." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2737,6 +3179,23 @@
         }
       }
     },
+    "Unable to verify TK8 Pro" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to verify TK8 Pro"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "TK8 Pro를 확인할 수 없습니다"
+          }
+        }
+      }
+    },
     "Unable to verify purchases. Tap to retry." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -2784,6 +3243,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "제목 없는 메모"
+          }
+        }
+      }
+    },
+    "Updating your memos across devices." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Updating your memos across devices."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "기기와 iCloud의 메모를 최신 상태로 맞추고 있습니다."
           }
         }
       }
@@ -2852,6 +3328,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "앱 버전"
+          }
+        }
+      }
+    },
+    "Waiting for network" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for network"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "네트워크 대기 중"
           }
         }
       }
@@ -3043,6 +3536,40 @@
         }
       }
     },
+    "Your local memos are safe and will sync automatically when you're back online." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your local memos are safe and will sync automatically when you're back online."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "로컬 메모는 안전하게 저장되며 인터넷에 다시 연결되면 자동으로 동기화됩니다."
+          }
+        }
+      }
+    },
+    "Your memos sync automatically across your Apple devices." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Your memos sync automatically across your Apple devices."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "작성한 메모가 같은 Apple 계정의 기기에 자동으로 동기화됩니다."
+          }
+        }
+      }
+    },
     "Your purchase is awaiting approval. Ads will be removed once it is confirmed." : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3213,6 +3740,57 @@
         }
       }
     },
+    "iCloud Memo Sync (TK8 Pro)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud Memo Sync (TK8 Pro)"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 메모 동기화 (TK8 Pro)"
+          }
+        }
+      }
+    },
+    "iCloud Sync Settings" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud Sync Settings"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 동기화 설정"
+          }
+        }
+      }
+    },
+    "iCloud Sync · %@" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud Sync · %@"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 동기화 · %@"
+          }
+        }
+      }
+    },
     "iCloud memo sync" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -3226,6 +3804,74 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "iCloud 메모 자동 동기화"
+          }
+        }
+      }
+    },
+    "iCloud storage full" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud storage full"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 저장 공간 부족"
+          }
+        }
+      }
+    },
+    "iCloud storage is full" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud storage is full"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 저장 공간이 부족합니다"
+          }
+        }
+      }
+    },
+    "iCloud sync is off" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud sync is off"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 동기화 꺼짐"
+          }
+        }
+      }
+    },
+    "iCloud unavailable" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud unavailable"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "iCloud 사용 불가"
           }
         }
       }

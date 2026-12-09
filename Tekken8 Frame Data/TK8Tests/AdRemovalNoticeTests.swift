@@ -447,7 +447,7 @@ final class AdRemovalNoticeTests: XCTestCase {
                 XCTAssertTrue(button.accessibilityTraits.contains(.button))
             }
             XCTAssertFalse(learn.convert(learn.bounds, to: notice).intersects(close.convert(close.bounds, to: notice)))
-            XCTAssertEqual(close.accessibilityLabel, "Close ad removal price notice".localized())
+            XCTAssertEqual(close.accessibilityLabel, "Close TK8 Pro price notice".localized())
             let image = UIGraphicsImageRenderer(bounds: root.view.bounds).image { _ in
                 root.view.drawHierarchy(in: root.view.bounds, afterScreenUpdates: true)
             }

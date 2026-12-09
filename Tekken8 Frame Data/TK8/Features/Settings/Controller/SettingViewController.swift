@@ -83,7 +83,7 @@ class SettingViewController: BaseViewController {
         guard navigationController?.topViewController === self,
               viewIfLoaded?.window != nil, presentedViewController == nil,
               !isBeingDismissed, let message = purchaseViewModel.message else { return }
-        let alert = UIAlertController(title: "Ad removal".localized(), message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "TK8 Pro".localized(), message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Accept".localized(), style: .default))
         present(alert, animated: true)
         purchaseViewModel.clearMessage()
@@ -138,8 +138,8 @@ extension SettingViewController: UITableViewDataSource {
         configuration.imageToTextPadding = 12
         if item == .removeAds {
             configuration.secondaryText = purchaseViewModel.state.entitlement == .adFree
-                ? "Ads removed".localized()
-                : "One-time purchase. No automatic renewal.".localized()
+                ? "Active · Ads removed & iCloud sync".localized()
+                : "Ad-free & iCloud memo sync · One-time purchase".localized()
         }
         configuration.secondaryTextProperties.color = .tkSecondaryText
         cell.contentConfiguration = configuration
@@ -244,7 +244,7 @@ private extension SettingViewController {
         
         var title: String {
             switch self {
-            case .removeAds: "Ad removal".localized()
+            case .removeAds: "TK8 Pro".localized()
             #if DEBUG
             case .adInspector:
                 "Ad Inspector (test)".localized()

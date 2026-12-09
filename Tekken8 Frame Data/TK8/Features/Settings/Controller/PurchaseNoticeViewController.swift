@@ -11,8 +11,8 @@ final class PurchaseNoticeViewController: UIViewController {
     private let restoreButton = UIButton(type: .system)
     private let retryButton = UIButton(type: .system)
     private let statusLabel = PurchaseScreenLayout.label("", style: .subheadline, secondary: true)
-    private let headline = PurchaseScreenLayout.label("Focus on moves, without ads.", style: .title2)
-    private let summary = PurchaseScreenLayout.label("Remove banner ads and ads in the move list.", style: .subheadline, secondary: true)
+    private let headline = PurchaseScreenLayout.label("Upgrade to TK8 Pro", style: .title2)
+    private let summary = PurchaseScreenLayout.label("Enjoy an ad-free experience and keep your memos synced across devices.", style: .subheadline, secondary: true)
     private let paymentNote = PurchaseScreenLayout.label("One-time purchase. No automatic renewal.", style: .footnote, secondary: true)
     private let priceComparisonLabel = PurchaseScreenLayout.label("", style: .subheadline, secondary: true)
     private let icon = UIImageView()
@@ -28,7 +28,7 @@ final class PurchaseNoticeViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        title = "Ad removal".localized()
+        title = "TK8 Pro".localized()
         navigationItem.largeTitleDisplayMode = .never
         let stack = PurchaseScreenLayout.installScroll(in: self)
         stack.addArrangedSubview(makeBenefitCard())
@@ -40,7 +40,7 @@ final class PurchaseNoticeViewController: UIViewController {
         priceComparisonLabel.accessibilityIdentifier = "ad_removal_price_comparison"
         priceComparisonLabel.isAccessibilityElement = true
         stack.addArrangedSubview(priceComparisonLabel)
-        PurchaseScreenLayout.configure(purchaseButton, title: "Ad removal", identifier: "ad_removal_buy", primary: true) { [weak self] in
+        PurchaseScreenLayout.configure(purchaseButton, title: "TK8 Pro", identifier: "ad_removal_buy", primary: true) { [weak self] in
             guard let self, self.viewModel.canPurchase else { return }
             Task { await self.viewModel.buy() }
         }
@@ -113,7 +113,23 @@ final class PurchaseNoticeViewController: UIViewController {
         let card = UIView()
         card.backgroundColor = .tkSurface
         card.layer.cornerRadius = 20
-        let content = UIStackView(arrangedSubviews: [icon, headline, summary])
+        let benefitsStack = UIStackView(arrangedSubviews: [
+            makeBenefitRow(
+                symbol: "eye.slash",
+                title: "Ad-free experience",
+                detail: "Remove banner ads and ads in the move list.",
+                identifier: "tk8_pro_benefit_ads"
+            ),
+            makeBenefitRow(
+                symbol: "icloud",
+                title: "iCloud memo sync",
+                detail: "Automatically sync memos across your Apple devices with automatic local recovery snapshots.",
+                identifier: "tk8_pro_benefit_icloud"
+            )
+        ])
+        benefitsStack.axis = .vertical
+        benefitsStack.spacing = 12
+        let content = UIStackView(arrangedSubviews: [icon, headline, summary, benefitsStack])
         content.axis = .vertical
         content.alignment = .fill
         content.spacing = 16
@@ -135,20 +151,56 @@ final class PurchaseNoticeViewController: UIViewController {
         return card
     }
 
+    private func makeBenefitRow(symbol: String, title: String, detail: String, identifier: String) -> UIView {
+        let row = UIView()
+        row.backgroundColor = .tkMutedSurface
+        row.layer.cornerRadius = 14
+        row.accessibilityIdentifier = identifier
+
+        let symbolView = UIImageView(image: UIImage(systemName: symbol))
+        symbolView.tintColor = .tkRed
+        symbolView.contentMode = .scaleAspectFit
+        symbolView.isAccessibilityElement = false
+        symbolView.translatesAutoresizingMaskIntoConstraints = false
+
+        let titleLabel = PurchaseScreenLayout.label(title, style: .headline)
+        let detailLabel = PurchaseScreenLayout.label(detail, style: .footnote, secondary: true)
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, detailLabel])
+        textStack.axis = .vertical
+        textStack.spacing = 4
+
+        let horizontal = UIStackView(arrangedSubviews: [symbolView, textStack])
+        horizontal.axis = .horizontal
+        horizontal.alignment = .top
+        horizontal.spacing = 12
+        horizontal.translatesAutoresizingMaskIntoConstraints = false
+        row.addSubview(horizontal)
+
+        NSLayoutConstraint.activate([
+            symbolView.widthAnchor.constraint(equalToConstant: 24),
+            symbolView.heightAnchor.constraint(equalToConstant: 24),
+            horizontal.topAnchor.constraint(equalTo: row.topAnchor, constant: 12),
+            horizontal.bottomAnchor.constraint(equalTo: row.bottomAnchor, constant: -12),
+            horizontal.leadingAnchor.constraint(equalTo: row.leadingAnchor, constant: 12),
+            horizontal.trailingAnchor.constraint(equalTo: row.trailingAnchor, constant: -12)
+        ])
+        return row
+    }
+
     private func updateState() {
         let state = viewModel.state
         let displayPrice = viewModel.displayPrice
         let purchased = state.entitlement == .adFree
-        headline.text = (purchased ? "Ads removed" : "Focus on moves, without ads.").localized()
-        summary.text = (purchased ? "Banner and move list ads have been removed." : "Remove banner ads and ads in the move list.").localized()
+        headline.text = (purchased ? "TK8 Pro is active" : "Upgrade to TK8 Pro").localized()
+        summary.text = (purchased ? "Ad removal and iCloud memo sync are enabled." : "Enjoy an ad-free experience and keep your memos synced across devices.").localized()
         icon.image = UIImage(systemName: purchased ? "checkmark.circle.fill" : "sparkles")
         icon.tintColor = purchased ? .systemGreen : .tkRed
         paymentNote.isHidden = purchased
         statusLabel.text = viewModel.purchaseDetail
         statusLabel.isHidden = (purchased && state.operation != .restoring) || viewModel.canPurchase
         purchaseButton.configuration?.title = displayPrice.map {
-            String(format: "Remove ads for %@".localized(), $0)
-        } ?? (viewModel.isPreparing || state.entitlement == .checking ? "Loading price…" : "Ad removal").localized()
+            String(format: "Get TK8 Pro for %@".localized(), $0)
+        } ?? (viewModel.isPreparing || state.entitlement == .checking ? "Loading price…" : "TK8 Pro").localized()
         purchaseButton.isEnabled = viewModel.canPurchase
         purchaseButton.isHidden = purchased
         restoreButton.isEnabled = !state.isBusy && !viewModel.isPreparing

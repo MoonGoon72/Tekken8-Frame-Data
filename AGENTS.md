@@ -36,8 +36,9 @@
 - 저장 성공 이벤트는 Repository 쓰기가 실제로 성공한 뒤에만 기록한다.
 - 이벤트 이름, 파라미터 또는 성공·실패 판정 계약을 바꾸면 측정 문서와 관련 테스트를 함께 갱신한다.
 
-## main 반영과 릴리즈 버전
+## 브랜치 반영과 릴리즈 버전
 
+- `develop` 대상 PR에서는 `origin/develop`과 `origin/main`의 앱 버전(`MARKETING_VERSION`)을 비교해 `origin/develop`이 이미 높으면 유지하고, 같으면 업데이트 성격에 맞춰 SemVer(`a.b.c`)로 TK8 Debug/Release 버전을 올린다(세부 기준은 `git-harness` 스킬 참조).
 - `main`까지 머지하는 작업에서는 머지 전에 앱 버전(`MARKETING_VERSION`)과 빌드 번호(`CURRENT_PROJECT_VERSION`, Xcode Cloud 자동 번호)를 어떻게 유지하거나 올릴지 반드시 사용자에게 확인받는다.
 - 사용자가 이번 작업의 버전 정책을 이미 명시했다면 해당 지시를 적용한다. 확인한 정책과 실제 적용 값을 머지 결과에 기록한다.
 

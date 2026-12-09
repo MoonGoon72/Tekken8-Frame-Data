@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 
 @MainActor
@@ -9,15 +10,23 @@ final class MemoComposeViewModel {
         case failed
     }
 
+    enum RemoteSyncUpdate: Equatable {
+        case ignored
+        case updatedReadingView
+        case deletedWhileReading
+    }
+
     private let memoViewModel: MemoViewModel
     private let analytics: AnalyticsClient
     private let draftStore: MemoDraftStore
     private var draftID: UUID
+    private var wasDeletedRemotelyWhileEditing = false
     let restoredDraft: MemoDraft?
     private(set) var memo: Memo?
     private(set) var isEditing: Bool
     var characterName: String
     private(set) var isPinned: Bool
+    var remoteRefreshPublisher: AnyPublisher<[Memo], Never> { memoViewModel.remoteRefreshPublisher }
 
     init(
         memoViewModel: MemoViewModel,
@@ -63,6 +72,26 @@ final class MemoComposeViewModel {
         return draftID
     }
 
+    @discardableResult
+    func applyRemoteRefresh(memos: [Memo]) -> RemoteSyncUpdate {
+        guard let current = memo else { return .ignored }
+        if isEditing {
+            if !memos.contains(where: { $0.id == current.id }) {
+                wasDeletedRemotelyWhileEditing = true
+            }
+            return .ignored
+        }
+
+        if let latest = memos.first(where: { $0.id == current.id }) {
+            guard latest != current else { return .ignored }
+            memo = latest
+            characterName = latest.characterName
+            isPinned = latest.isPinned
+            return .updatedReadingView
+        }
+        return .deletedWhileReading
+    }
+
     func togglePin(title: String, body: String) -> Bool {
         isPinned.toggle()
         if !isEditing, persist(title: title, body: body, isLeavingEditor: false) == .failed {
@@ -103,6 +132,7 @@ final class MemoComposeViewModel {
                 if isEditing {
                     draftStore.remove(id: draftID)
                 }
+                wasDeletedRemotelyWhileEditing = false
                 memo = persistedMemo
                 draftID = persistedMemo.id
                 didPersist = true
@@ -115,7 +145,16 @@ final class MemoComposeViewModel {
                     updated.title = title
                     updated.body = storedBody
                     updated.isPinned = isPinned
-                    try memoViewModel.update(memo: updated, onPersisted: recordPersistence)
+                    let saved = try memoViewModel.update(memo: updated, onPersisted: recordPersistence)
+                    if saved == nil, wasDeletedRemotelyWhileEditing {
+                        try memoViewModel.create(
+                            character: characterName,
+                            title: title,
+                            body: storedBody,
+                            isPinned: isPinned,
+                            onPersisted: recordPersistence
+                        )
+                    }
                 } else {
                     try memoViewModel.create(
                         character: characterName,

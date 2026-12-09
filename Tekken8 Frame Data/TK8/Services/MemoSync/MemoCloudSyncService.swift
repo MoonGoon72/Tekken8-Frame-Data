@@ -292,15 +292,17 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
             guard !pendingDeletes.contains(remote.id) else { continue }
             let local = try? storage.fetchPayload(id: remote.id)
             if let local {
-                if remote.updatedAt >= local.updatedAt {
-                    if (try? storage.upsertRemotePayload(remote)) != nil {
+                let outcome = MemoCloudSyncMerge.merge(local: local, remote: remote)
+                if (try? storage.upsertRemotePayload(outcome.merged)) != nil {
+                    if outcome.shouldPushToCloud {
+                        pendingSaves.insert(local.id)
+                        reschedules.append(.save(local.id))
+                    } else {
                         pendingSaves.remove(remote.id)
+                    }
+                    if outcome.didChangeLocal {
                         didModifyVisibleMemos = true
                     }
-                } else {
-                    try? storage.updateCloudSystemFields(remote.cloudSystemFields, for: local.id)
-                    pendingSaves.insert(local.id)
-                    reschedules.append(.save(local.id))
                 }
             } else {
                 if (try? storage.upsertRemotePayload(remote)) != nil {
@@ -378,6 +380,8 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
             }
             preferences.stateSerialization = nil
             preferences.hasCompletedInitialSync = false
+            preferences.pendingSaveIDs = []
+            preferences.pendingDeleteIDs = []
             try? storage.clearAllCloudSystemFields()
             await reconcileActivation(entitlement: purchases.state.entitlement)
 

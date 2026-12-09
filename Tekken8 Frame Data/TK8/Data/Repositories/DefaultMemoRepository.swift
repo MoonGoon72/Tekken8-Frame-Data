@@ -31,12 +31,14 @@ final class DefaultMemoRepository: MemoRepository {
     func save(character: String, title: String, body: String, isPinned: Bool) throws -> Memo {
         let context = coreDataManager.context
         let entity = MemoEntity(context: context)
+        let now = Date()
         entity.id = UUID()
         entity.characterNameEN = character
         entity.title = title
         entity.body = body
         entity.isPinned = isPinned
-        entity.updatedAt = Date()
+        entity.updatedAt = now
+        entity.pinUpdatedAt = now
         do {
             try coreDataManager.saveContext()
         } catch {
@@ -116,15 +118,21 @@ final class DefaultMemoRepository: MemoRepository {
     func update(memo: Memo) throws -> Memo? {
         guard let entity = try fetchMemoEntity(id: memo.id) else { return nil }
 
-        // Pin만 바뀐경우 Date를 갱신하면 안됨
+        // Pin만 바뀐경우 Date를 갱신하면 안됨 (단, 동기화용 pinUpdatedAt은 별도로 갱신한다)
         if isPinOnlyChanged(from: entity, to: memo) {
             entity.isPinned = memo.isPinned
+            entity.pinUpdatedAt = Date()
         } else {
+            let now = Date()
+            let didChangePin = entity.isPinned != memo.isPinned
             entity.characterNameEN = memo.characterName
             entity.title = memo.title
             entity.body = memo.body
             entity.isPinned = memo.isPinned
-            entity.updatedAt = Date()
+            entity.updatedAt = now
+            if didChangePin || entity.pinUpdatedAt == nil {
+                entity.pinUpdatedAt = now
+            }
         }
         do {
             try coreDataManager.saveContext()
@@ -170,11 +178,13 @@ final class DefaultMemoRepository: MemoRepository {
     }
 
     private func apply(_ memo: Memo, to entity: MemoEntity, preserveUpdatedAt: Bool) {
+        let timestamp = preserveUpdatedAt ? memo.updatedAt : Date()
         entity.id = memo.id
         entity.characterNameEN = memo.characterName
         entity.title = memo.title
         entity.body = memo.body
         entity.isPinned = memo.isPinned
-        entity.updatedAt = preserveUpdatedAt ? memo.updatedAt : Date()
+        entity.updatedAt = timestamp
+        entity.pinUpdatedAt = timestamp
     }
 }

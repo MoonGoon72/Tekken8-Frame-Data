@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 
 final class MemoComposeViewController: BaseViewController {
@@ -64,6 +65,15 @@ final class MemoComposeViewController: BaseViewController {
         }
     }
 
+    override func bindViewModel() {
+        composeViewModel.remoteRefreshPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] memos in
+                self?.handleRemoteRefresh(memos: memos)
+            }
+            .store(in: &subscriptionSet)
+    }
+
     override func setupNavigationBar() {
         super.setupNavigationBar()
         composeRightBarButtons()
@@ -116,6 +126,22 @@ final class MemoComposeViewController: BaseViewController {
         let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Close".localized(), style: .cancel))
         present(alert, animated: true)
+    }
+
+    private func handleRemoteRefresh(memos: [Memo]) {
+        switch composeViewModel.applyRemoteRefresh(memos: memos) {
+        case .ignored:
+            break
+        case .updatedReadingView:
+            memoComposeView.configure(memo: composeViewModel.memo)
+            updateCharacter()
+            composeRightBarButtons()
+        case .deletedWhileReading:
+            hasHandledDismissSave = true
+            if navigationController?.topViewController === self {
+                navigationController?.popViewController(animated: true)
+            }
+        }
     }
 
     private func updateMode() {

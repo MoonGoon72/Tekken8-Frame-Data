@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import UIKit
 import XCTest
 @testable import TK8
 
@@ -278,6 +279,343 @@ final class MemoCloudSyncTests: XCTestCase {
             XCTFail("Expected idle after re-enabling sync, got \(service.syncState)")
         }
     }
+
+    func testOfflineConcurrentContentConflictResolvesWithLastWriteWinsAndServerRecordChanged() async throws {
+        let memoID = UUID()
+        let baseDate = Date(timeIntervalSince1970: 1_700_200_000)
+        let localOlder = SyncedMemoPayload(
+            id: memoID,
+            characterName: "Jin",
+            title: "Offline A",
+            body: "Offline A\nOlder edit",
+            isPinned: false,
+            updatedAt: baseDate.addingTimeInterval(10),
+            pinUpdatedAt: baseDate,
+            cloudSystemFields: Data("tag-v1".utf8)
+        )
+        try storage.upsertRemotePayload(localOlder)
+
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+
+        // Server has a newer body (remote wins via serverRecordChanged failure).
+        let serverNewer = SyncedMemoPayload(
+            id: memoID,
+            characterName: "Jin",
+            title: "Offline B",
+            body: "Offline B\nNewer server edit",
+            isPinned: false,
+            updatedAt: baseDate.addingTimeInterval(30),
+            pinUpdatedAt: baseDate,
+            cloudSystemFields: Data("tag-v2".utf8)
+        )
+        await transport.deliverEvent(.failedRecordSaves([
+            MemoCloudRecordSaveFailure(id: memoID, serverRecord: serverNewer, failureCode: .syncError)
+        ]))
+        let afterRemoteWin = try XCTUnwrap(try storage.fetchPayload(id: memoID))
+        XCTAssertEqual(afterRemoteWin.title, "Offline B")
+        XCTAssertEqual(afterRemoteWin.cloudSystemFields, Data("tag-v2".utf8))
+
+        // Local becomes newer than server -> local wins and re-schedules upload with latest server tag.
+        let localNewest = SyncedMemoPayload(
+            id: memoID,
+            characterName: "Jin",
+            title: "Offline A2",
+            body: "Offline A2\nNewest local edit",
+            isPinned: false,
+            updatedAt: baseDate.addingTimeInterval(60),
+            pinUpdatedAt: baseDate,
+            cloudSystemFields: Data("tag-v2".utf8)
+        )
+        try storage.upsertRemotePayload(localNewest)
+        let staleServer = SyncedMemoPayload(
+            id: memoID,
+            characterName: "Jin",
+            title: "Stale Server",
+            body: "Stale Server\nOlder",
+            isPinned: false,
+            updatedAt: baseDate.addingTimeInterval(40),
+            pinUpdatedAt: baseDate,
+            cloudSystemFields: Data("tag-v3".utf8)
+        )
+        await transport.deliverEvent(.failedRecordSaves([
+            MemoCloudRecordSaveFailure(id: memoID, serverRecord: staleServer, failureCode: .syncError)
+        ]))
+        let afterLocalWin = try XCTUnwrap(try storage.fetchPayload(id: memoID))
+        XCTAssertEqual(afterLocalWin.title, "Offline A2")
+        XCTAssertEqual(afterLocalWin.cloudSystemFields, Data("tag-v3".utf8))
+        XCTAssertTrue(preferences.pendingSaveIDs.contains(memoID))
+    }
+
+    func testPinOnlyTogglePreservesUpdatedAtAndSyncsAcrossDevicesViaPinUpdatedAt() async throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData) { [weak service] change in
+            service?.handleLocalChange(change)
+        }
+        let saved = try repo.save(character: "Kazuya", title: "EWGF", body: "EWGF\n13f punish", isPinned: false)
+        let originalUpdatedAt = saved.updatedAt
+        let originalPinUpdatedAt = try XCTUnwrap(try storage.fetchPayload(id: saved.id)?.pinUpdatedAt)
+
+        try await Task.sleep(for: .milliseconds(20))
+        var pinned = saved
+        pinned.isPinned = true
+        let updated = try XCTUnwrap(try repo.update(memo: pinned))
+        XCTAssertEqual(updated.updatedAt, originalUpdatedAt, "Pin-only toggle must keep updatedAt unchanged")
+
+        let payloadAfterPin = try XCTUnwrap(try storage.fetchPayload(id: saved.id))
+        let newPinUpdatedAt = try XCTUnwrap(payloadAfterPin.pinUpdatedAt)
+        XCTAssertGreaterThan(newPinUpdatedAt, originalPinUpdatedAt)
+
+        // Concurrent merge: Device A edited body (newer updatedAt, older pinUpdatedAt) while Device B toggled pin (older updatedAt, newer pinUpdatedAt).
+        let deviceALocal = SyncedMemoPayload(
+            id: saved.id,
+            characterName: "Kazuya",
+            title: "EWGF v2",
+            body: "EWGF v2\nUpdated body",
+            isPinned: false,
+            updatedAt: originalUpdatedAt.addingTimeInterval(120),
+            pinUpdatedAt: originalUpdatedAt,
+            cloudSystemFields: Data("tag-1".utf8)
+        )
+        try storage.upsertRemotePayload(deviceALocal)
+
+        let deviceBRemote = SyncedMemoPayload(
+            id: saved.id,
+            characterName: "Kazuya",
+            title: "EWGF",
+            body: "EWGF\n13f punish",
+            isPinned: true,
+            updatedAt: originalUpdatedAt,
+            pinUpdatedAt: originalUpdatedAt.addingTimeInterval(60),
+            cloudSystemFields: Data("tag-2".utf8)
+        )
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+        await transport.deliverRemoteChanges(records: [deviceBRemote], deletions: [])
+
+        let merged = try XCTUnwrap(try storage.fetchPayload(id: saved.id))
+        XCTAssertEqual(merged.title, "EWGF v2", "Newer local body must win")
+        XCTAssertTrue(merged.isPinned, "Newer remote pin toggle must win independently of updatedAt")
+        XCTAssertEqual(merged.pinUpdatedAt, originalUpdatedAt.addingTimeInterval(60))
+        XCTAssertTrue(preferences.pendingSaveIDs.contains(saved.id), "Merged winner must push back to cloud")
+    }
+
+    func testOfflineDeletionPersistsInPendingQueueAndPropagatesOnReconnect() async throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData) { [weak service] change in
+            service?.handleLocalChange(change)
+        }
+        let memo = try repo.save(character: "Bryan", title: "Taunt Jet Upper", body: "Taunt Jet Upper\nPractice", isPinned: false)
+
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+        XCTAssertNotNil(transport.cloudRecords[memo.id])
+
+        // Go offline and delete locally.
+        transport.sendError = MemoCloudSyncError.failure(.network)
+        try repo.delete(memo: memo)
+        await service.syncNow()
+        XCTAssertTrue(preferences.pendingDeleteIDs.contains(memo.id))
+        XCTAssertEqual(service.syncState, .error(.network))
+        XCTAssertTrue(try repo.fetchMemos().isEmpty, "Stale server record must not resurrect offline deletion")
+
+        // Simulate app relaunch with network restored.
+        let relaunchedTransport = FakeMemoCloudSyncTransport()
+        relaunchedTransport.cloudRecords = transport.cloudRecords
+        let relaunchedService = MemoCloudSyncService(
+            purchases: purchases,
+            storage: storage,
+            transport: relaunchedTransport,
+            preferences: preferences,
+            startsAutomatically: false
+        )
+        await relaunchedService.reconcileNow()
+        XCTAssertTrue(relaunchedTransport.deletedRecordIDs.contains(memo.id))
+        XCTAssertNil(relaunchedTransport.cloudRecords[memo.id])
+        XCTAssertTrue(preferences.pendingDeleteIDs.isEmpty)
+    }
+
+    func testAccountSignOutAndAccountSwitchPreserveLocalMemosAndResetMetadata() async throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData) { [weak service] change in
+            service?.handleLocalChange(change)
+        }
+        let memo = try repo.save(character: "Nina", title: "Hayashida", body: "Hayashida\nStep", isPinned: false)
+
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+        await transport.deliverEvent(.stateUpdated(Data("token-account-A".utf8)))
+        preferences.pendingDeleteIDs = [UUID()]
+        XCTAssertNotNil(preferences.stateSerialization)
+        XCTAssertNotNil(try storage.fetchPayload(id: memo.id)?.cloudSystemFields)
+
+        // Sign out preserves local memos and pauses sync.
+        await transport.deliverEvent(.accountChanged(.signOut))
+        XCTAssertEqual(service.syncState, .accountUnavailable(.noAccount))
+        XCTAssertEqual(try repo.fetchMemos().map(\.id), [memo.id])
+
+        // Account switch preserves local memos, wipes Account A metadata/deletes, and syncs fresh with Account B.
+        transport.cloudRecords.removeAll()
+        await transport.deliverEvent(.accountChanged(.switchAccounts))
+        XCTAssertNil(preferences.stateSerialization)
+        XCTAssertTrue(preferences.pendingDeleteIDs.isEmpty)
+        XCTAssertEqual(try repo.fetchMemos().map(\.id), [memo.id])
+        XCTAssertEqual(transport.cloudRecords[memo.id]?.title, "Hayashida")
+    }
+
+    func testActiveEditorProtectsInputWhileReadingModeRefreshesOnRemoteChanges() async throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData) { [weak service] change in
+            service?.handleLocalChange(change)
+        }
+        let memoViewModel = MemoViewModel(
+            memoRepository: repo,
+            remoteChangesPublisher: service.remoteChangesPublisher
+        )
+        try memoViewModel.create(character: "Jin", title: "Original", body: "Original\nLine 1", isPinned: false)
+        let original = try XCTUnwrap(memoViewModel.memos.first)
+
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+
+        let composeVM = MemoComposeViewModel(
+            memoViewModel: memoViewModel,
+            memo: original,
+            analytics: NoOpAnalyticsClient()
+        )
+        let composeVC = MemoComposeViewController(
+            composeViewModel: composeVM,
+            characterListViewModel: SyncTestCharacters(),
+            analytics: NoOpAnalyticsClient(),
+            makeCharacterSelectViewController: { fatalError("Unused in test") }
+        )
+        let root = UIViewController()
+        let navigation = UINavigationController(rootViewController: root)
+        navigation.pushViewController(composeVC, animated: false)
+        composeVC.loadViewIfNeeded()
+
+        // 1. Reading mode refreshes cleanly on remote update.
+        let remoteV2 = SyncedMemoPayload(
+            id: original.id,
+            characterName: "Kazuya",
+            title: "Remote V2",
+            body: "Remote V2\nUpdated from iPad",
+            isPinned: true,
+            updatedAt: original.updatedAt.addingTimeInterval(30),
+            pinUpdatedAt: original.updatedAt.addingTimeInterval(30),
+            cloudSystemFields: Data("tag-v2".utf8)
+        )
+        await transport.deliverRemoteChanges(records: [remoteV2], deletions: [])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(composeVM.memo?.title, "Remote V2")
+        XCTAssertEqual(composeVM.characterName, "Kazuya")
+        XCTAssertTrue(composeVM.isPinned)
+
+        // 2. Editing mode protects active input from remote update AND remote deletion.
+        composeVM.beginEditing()
+        let composeView = try XCTUnwrap(composeVC.view as? MemoComposeView)
+        composeView.titleField.text = "My Local Typing"
+        composeView.bodyField.text = "Unsaved combo notes"
+
+        let remoteV3 = SyncedMemoPayload(
+            id: original.id,
+            characterName: "Paul",
+            title: "Remote V3",
+            body: "Remote V3\nShould not overwrite",
+            isPinned: false,
+            updatedAt: original.updatedAt.addingTimeInterval(60),
+            pinUpdatedAt: original.updatedAt.addingTimeInterval(60),
+            cloudSystemFields: Data("tag-v3".utf8)
+        )
+        await transport.deliverRemoteChanges(records: [remoteV3], deletions: [])
+        await transport.deliverRemoteChanges(records: [], deletions: [original.id])
+        try await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(composeView.titleField.text, "My Local Typing")
+        XCTAssertEqual(composeView.bodyField.text, "Unsaved combo notes")
+        XCTAssertTrue(navigation.topViewController === composeVC, "Must not pop while user is actively editing")
+
+        // Finishing edit after remote deletion re-creates the memo cleanly instead of failing.
+        let saveResult = composeVM.finishEditing(title: composeView.titleContent, body: composeView.bodyContent)
+        XCTAssertEqual(saveResult, .persisted)
+        let recreated = try XCTUnwrap(composeVM.memo)
+        XCTAssertEqual(recreated.title, "My Local Typing")
+
+        // 3. Reading mode pops cleanly when the memo is deleted remotely.
+        await transport.deliverRemoteChanges(records: [], deletions: [recreated.id])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(navigation.topViewController === root)
+    }
+
+    func testManualBackupImportRemainsFreeAndAutoSyncsForSyncedTK8ProUsers() async throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData) { [weak service] change in
+            service?.handleLocalChange(change)
+        }
+        let memoViewModel = MemoViewModel(memoRepository: repo)
+        let codec = MemoBackupCodec()
+
+        // 1. Free user (.notPurchased) can import .tk8memos locally without CloudKit starting.
+        purchases.setEntitlement(.notPurchased)
+        await service.reconcileNow()
+
+        let freeMemo = Memo(
+            id: UUID(),
+            characterName: "Jin",
+            title: "Free Backup",
+            body: "Free Backup\nWorks offline & free",
+            isPinned: false,
+            updatedAt: Date(timeIntervalSince1970: 1_700_300_000)
+        )
+        let freeBackupData = try codec.encode(memos: [freeMemo])
+        let freeResult = try memoViewModel.importMemos(from: freeBackupData)
+        XCTAssertEqual(freeResult, MemoImportResult(insertedCount: 1, updatedCount: 0, skippedCount: 0))
+        XCTAssertEqual(transport.startCount, 0)
+        XCTAssertTrue(transport.cloudRecords.isEmpty)
+
+        // 2. Synced TK8 Pro user imports 1 new, 1 newer update, and 1 older skipped memo.
+        let keepNewerLocal = Memo(
+            id: UUID(),
+            characterName: "Paul",
+            title: "Local Newer",
+            body: "Local Newer\nStay untouched",
+            isPinned: false,
+            updatedAt: Date(timeIntervalSince1970: 1_700_400_500)
+        )
+        _ = try repo.upsert(memos: [keepNewerLocal])
+
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+        transport.scheduledHistory.removeAll()
+
+        let importedNew = Memo(
+            id: UUID(),
+            characterName: "Steve",
+            title: "Imported New",
+            body: "Imported New\nUpload me",
+            isPinned: true,
+            updatedAt: Date(timeIntervalSince1970: 1_700_400_600)
+        )
+        let importedUpdate = Memo(
+            id: freeMemo.id,
+            characterName: "Jin",
+            title: "Free Backup Updated",
+            body: "Free Backup Updated\nUpload update",
+            isPinned: true,
+            updatedAt: Date(timeIntervalSince1970: 1_700_400_700)
+        )
+        let importedOlderSkip = Memo(
+            id: keepNewerLocal.id,
+            characterName: "Paul",
+            title: "Older Backup",
+            body: "Older Backup\nShould skip",
+            isPinned: false,
+            updatedAt: Date(timeIntervalSince1970: 1_700_400_100)
+        )
+        let proBackupData = try codec.encode(memos: [importedNew, importedUpdate, importedOlderSkip])
+        let proResult = try memoViewModel.importMemos(from: proBackupData)
+        XCTAssertEqual(proResult, MemoImportResult(insertedCount: 1, updatedCount: 1, skippedCount: 1))
+
+        await service.syncNow()
+        XCTAssertEqual(transport.cloudRecords[importedNew.id]?.title, "Imported New")
+        XCTAssertEqual(transport.cloudRecords[importedUpdate.id]?.title, "Free Backup Updated")
+        XCTAssertFalse(transport.scheduledHistory.contains(.save(keepNewerLocal.id)), "Skipped older backup memo must not re-upload")
+    }
 }
 
 @MainActor
@@ -305,9 +643,11 @@ private final class FakeMemoCloudSyncTransport: MemoCloudSyncTransport {
     var accountStatusResult: MemoCloudAccountStatus = .available
     var cloudRecords: [UUID: SyncedMemoPayload] = [:]
     var deletedRecordIDs: Set<UUID> = []
+    var sendError: Error?
     private(set) var startCount = 0
     private(set) var stopCount = 0
     private(set) var pendingChanges: [MemoCloudRecordChange] = []
+    var scheduledHistory: [MemoCloudRecordChange] = []
 
     func accountStatus() async -> MemoCloudAccountStatus {
         accountStatusResult
@@ -324,6 +664,7 @@ private final class FakeMemoCloudSyncTransport: MemoCloudSyncTransport {
 
     func schedulePendingChanges(_ changes: [MemoCloudRecordChange]) async {
         pendingChanges.append(contentsOf: changes)
+        scheduledHistory.append(contentsOf: changes)
     }
 
     func fetchChanges() async throws {
@@ -334,6 +675,7 @@ private final class FakeMemoCloudSyncTransport: MemoCloudSyncTransport {
     }
 
     func sendChanges() async throws {
+        if let sendError { throw sendError }
         let batch = pendingChanges
         pendingChanges.removeAll()
 
@@ -377,4 +719,20 @@ private final class FakeMemoCloudSyncTransport: MemoCloudSyncTransport {
             await delegate?.transport(self, didReceive: .fetchedDeletions(deletions))
         }
     }
+
+    func deliverEvent(_ event: MemoCloudTransportEvent) async {
+        await delegate?.transport(self, didReceive: event)
+    }
+}
+
+@MainActor
+private final class SyncTestCharacters: CharacterSelectable {
+    var filteredCharacters: [Character] = []
+    var characterImages: [String: UIImage] = [:]
+    var filteredCharactersPublisher: AnyPublisher<[Character], Never> { Just([]).eraseToAnyPublisher() }
+    var characterImagesPublisher: AnyPublisher<[String: UIImage], Never> { Just([:]).eraseToAnyPublisher() }
+    func filter(by keyword: String) {}
+    func resetFilter() {}
+    func loadImage(for character: Character) {}
+    func image(for key: String) -> UIImage? { nil }
 }

@@ -17,9 +17,14 @@ protocol MemoRepository {
 
 final class DefaultMemoRepository: MemoRepository {
     private let coreDataManager: CoreDataManageable
+    private let onLocalChange: ((MemoLocalChange) -> Void)?
 
-    init(coreDataManager: CoreDataManageable) {
+    init(
+        coreDataManager: CoreDataManageable,
+        onLocalChange: ((MemoLocalChange) -> Void)? = nil
+    ) {
         self.coreDataManager = coreDataManager
+        self.onLocalChange = onLocalChange
     }
 
     @discardableResult
@@ -38,13 +43,16 @@ final class DefaultMemoRepository: MemoRepository {
             context.delete(entity)
             throw error
         }
-        return makeMemo(from: entity)
+        let saved = makeMemo(from: entity)
+        onLocalChange?(.saved(saved.id))
+        return saved
     }
 
     func upsert(memos: [Memo]) throws -> MemoImportResult {
         var insertedCount = 0
         var updatedCount = 0
         var skippedCount = 0
+        var changedIDs: [UUID] = []
 
         let context = coreDataManager.context
         var insertedEntities = Set<MemoEntity>()
@@ -61,11 +69,13 @@ final class DefaultMemoRepository: MemoRepository {
                         updatedEntities.insert(entity)
                     }
                     apply(memo, to: entity, preserveUpdatedAt: true)
+                    changedIDs.append(memo.id)
                     updatedCount += 1
                 } else {
                     let entity = MemoEntity(context: context)
                     apply(memo, to: entity, preserveUpdatedAt: true)
                     insertedEntities.insert(entity)
+                    changedIDs.append(memo.id)
                     insertedCount += 1
                 }
             }
@@ -74,6 +84,9 @@ final class DefaultMemoRepository: MemoRepository {
             insertedEntities.forEach { context.delete($0) }
             updatedEntities.forEach { context.refresh($0, mergeChanges: false) }
             throw error
+        }
+        for id in changedIDs {
+            onLocalChange?(.updated(id))
         }
         return MemoImportResult(
             insertedCount: insertedCount,
@@ -119,7 +132,9 @@ final class DefaultMemoRepository: MemoRepository {
             coreDataManager.context.refresh(entity, mergeChanges: false)
             throw error
         }
-        return makeMemo(from: entity)
+        let saved = makeMemo(from: entity)
+        onLocalChange?(.updated(saved.id))
+        return saved
     }
     
     func delete(memo: Memo) throws {
@@ -133,6 +148,7 @@ final class DefaultMemoRepository: MemoRepository {
             coreDataManager.context.refresh(willDeleteMemo, mergeChanges: false)
             throw error
         }
+        onLocalChange?(.deleted(memo.id))
     }
 
     private func isPinOnlyChanged(from entity: MemoEntity, to memo: Memo) -> Bool {

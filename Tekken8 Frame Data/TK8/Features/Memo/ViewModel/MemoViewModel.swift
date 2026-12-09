@@ -12,10 +12,19 @@ final class MemoViewModel: ObservableObject {
     private let memoRepository: MemoRepository
     private let memoBackupCodec: MemoBackupCodec
     private var searchKeyword = ""
+    private var syncSubscription: AnyCancellable?
 
-    init(memoRepository: MemoRepository, memoBackupCodec: MemoBackupCodec = MemoBackupCodec()) {
+    init(
+        memoRepository: MemoRepository,
+        memoBackupCodec: MemoBackupCodec = MemoBackupCodec(),
+        remoteChangesPublisher: AnyPublisher<Void, Never>? = nil
+    ) {
         self.memoRepository = memoRepository
         self.memoBackupCodec = memoBackupCodec
+        self.syncSubscription = remoteChangesPublisher?
+            .sink { [weak self] in
+                try? self?.fetch()
+            }
     }
 
     // MARK: CRUD methods

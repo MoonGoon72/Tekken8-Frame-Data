@@ -5,6 +5,7 @@
 //  Created by 문영균 on 4/18/25.
 //
 
+import Combine
 import UIKit
 
 final class DIContainer {
@@ -19,7 +20,20 @@ final class DIContainer {
     @MainActor private lazy var purchases = AdRemovalPurchaseService(store: StoreKitAdRemovalStore())
     @MainActor private lazy var adRemovalPriceCampaign = AdRemovalPriceCampaign.load()
     @MainActor private lazy var ads = BannerAdService(purchases: purchases)
+    @MainActor private lazy var memoCloudSync = MemoCloudSyncService(
+        purchases: purchases,
+        storage: CoreDataMemoSyncStorage(coreDataManager: coreDataManager),
+        transport: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? CloudKitMemoSyncTransport()
+            : NoOpMemoCloudSyncTransport(),
+        preferences: UserDefaultsMemoCloudSyncPreferenceStore(manager: userDefaultsManager)
+    )
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
+
+    @MainActor func startCloudSyncIfNeeded() {
+        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+        _ = memoCloudSync
+    }
 
     @MainActor private func withBottomAd<T: BaseViewController>(_ controller: T, placement: BannerPlacement) -> T {
         controller.bannerAdHost = makeBottomAdHost(placement: placement)
@@ -111,16 +125,29 @@ final class DIContainer {
     }
 
     @MainActor func makeMemoListViewController(characterListViewModel: any CharacterSelectable) -> MemoListViewController {
-        let repository = DefaultMemoRepository(coreDataManager: coreDataManager)
-        let controller = makeMemoListViewController(characterListViewModel: characterListViewModel, repository: repository)
+        let syncService = memoCloudSync
+        let repository = DefaultMemoRepository(coreDataManager: coreDataManager) { change in
+            Task { @MainActor [weak syncService] in
+                syncService?.handleLocalChange(change)
+            }
+        }
+        let controller = makeMemoListViewController(
+            characterListViewModel: characterListViewModel,
+            repository: repository,
+            remoteChangesPublisher: syncService.remoteChangesPublisher
+        )
         return withBottomAd(controller, placement: .memoList)
     }
 
     @MainActor private func makeMemoListViewController(
         characterListViewModel: any CharacterSelectable,
-        repository: MemoRepository
+        repository: MemoRepository,
+        remoteChangesPublisher: AnyPublisher<Void, Never>? = nil
     ) -> MemoListViewController {
-        let viewModel = MemoViewModel(memoRepository: repository)
+        let viewModel = MemoViewModel(
+            memoRepository: repository,
+            remoteChangesPublisher: remoteChangesPublisher
+        )
         return MemoListViewController(
             viewModel: viewModel,
             characterListViewModel: characterListViewModel,

@@ -48,3 +48,17 @@
 - DI, target, package 또는 Xcode 프로젝트 설정 변경은 전체 테스트와 앱 빌드를 확인한다.
 - 문서와 설정만 변경하면 해당 형식의 문법 검사와 `git diff --check`를 실행한다.
 - 실행하지 못한 검증은 이유와 미검증 범위를 PR에 기록한다.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub Issues in `MoonGoon72/Tekken8-Frame-Data` via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Uses the five canonical triage labels (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context layout (`GLOSSARY.md` and `docs/adr/` at the repo root when created). See `docs/agents/domain.md`.

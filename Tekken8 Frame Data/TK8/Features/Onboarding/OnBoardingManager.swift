@@ -9,7 +9,7 @@ import UIKit
 enum OnboardingManager {
     private static let shownVersionKey = "onboarding_shown_version"
     // Increment only when the announcement content changes, independently of app patch versions.
-    private static let currentVersion = 3
+    private static let currentVersion = 4
 
     static func shouldShowOnboarding(defaults: UserDefaults = .standard) -> Bool {
         let shownVersion = defaults.integer(forKey: shownVersionKey)
@@ -28,22 +28,9 @@ enum OnboardingManager {
     static func makeOnboardingVC(analytics: AnalyticsClient, defaults: UserDefaults = .standard) -> OnboardingViewController {
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
         let isFirstLaunch = !hasCompletedOnboarding(defaults: defaults)
-        var features: [OnboardingFeature] = [
-            OnboardingFeature(
-                icon: "play.rectangle",
-                iconColor: .tkRed,
-                title: "Move videos".localized(),
-                description: "Tap a move with the play icon in the move list to see its details and watch how it works.".localized()
-            ),
-            OnboardingFeature(
-                icon: "line.3.horizontal.decrease.circle",
-                iconColor: .tkRed,
-                title: "Find moves by frame".localized(),
-                description: "Type a startup or guard frame value. Search for an exact value, a minimum, a maximum, or a range.".localized()
-            )
-        ]
+        let features: [OnboardingFeature]
         if isFirstLaunch {
-            features += [
+            features = [
                 OnboardingFeature(
                     icon: "list.bullet.rectangle",
                     iconColor: .tkRed,
@@ -51,10 +38,37 @@ enum OnboardingManager {
                     description: "Tap a character to view the activation, guard, hit, and counter frames for all their moves.".localized()
                 ),
                 OnboardingFeature(
+                    icon: "play.rectangle",
+                    iconColor: .tkRed,
+                    title: "Move videos".localized(),
+                    description: "Tap a move with the play icon in the move list to see its details and watch how it works.".localized()
+                ),
+                OnboardingFeature(
                     icon: "note.text",
                     iconColor: .tkRed,
                     title: "MEMOS".localized(),
                     description: "You can create and edit notes for each character. Pin important notes to keep them at the top.".localized()
+                ),
+                OnboardingFeature(
+                    icon: "icloud",
+                    iconColor: .tkRed,
+                    title: "TK8 Pro · iCloud memo sync".localized(),
+                    description: "Automatically sync your memos across your Apple devices with TK8 Pro. Existing ad-free users get it automatically.".localized()
+                )
+            ]
+        } else {
+            features = [
+                OnboardingFeature(
+                    icon: "icloud",
+                    iconColor: .tkRed,
+                    title: "TK8 Pro · iCloud memo sync".localized(),
+                    description: "Automatically sync your memos across your Apple devices with TK8 Pro. Existing ad-free users get it automatically.".localized()
+                ),
+                OnboardingFeature(
+                    icon: "clock.arrow.circlepath",
+                    iconColor: .tkRed,
+                    title: "Automatic recovery points".localized(),
+                    description: "Local snapshots are saved before major sync changes so you can preview and restore memos anytime in Settings.".localized()
                 )
             ]
         }

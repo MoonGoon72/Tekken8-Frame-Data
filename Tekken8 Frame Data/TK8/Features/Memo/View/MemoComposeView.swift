@@ -160,7 +160,8 @@ final class MemoComposeView: BaseView {
         updatePlaceholders()
     }
 
-    func setEditing(_ isEditing: Bool) {
+    func setEditing(_ isEditing: Bool, resetReadingScrollOffset: Bool = true) {
+        let readingOffset = readingScrollView.contentOffset
         titleTextView.isEditable = isEditing
         bodyTextView.isEditable = isEditing
         characterChipButton.isUserInteractionEnabled = isEditing
@@ -177,8 +178,17 @@ final class MemoComposeView: BaseView {
         readingScrollView.isHidden = isEditing
         if !isEditing {
             readingTitleLabel.text = titleContent
-            readingScrollView.setContentOffset(.zero, animated: false)
             renderReadingBody()
+            if resetReadingScrollOffset {
+                readingScrollView.setContentOffset(.zero, animated: false)
+            } else {
+                layoutIfNeeded()
+                let insets = readingScrollView.adjustedContentInset
+                let maximumY = max(-insets.top, readingScrollView.contentSize.height - readingScrollView.bounds.height + insets.bottom)
+                let clampedY = max(-insets.top, min(readingOffset.y, maximumY))
+                let offset = CGPoint(x: readingOffset.x, y: clampedY)
+                readingScrollView.setContentOffset(offset, animated: false)
+            }
         }
         updatePlaceholders()
     }

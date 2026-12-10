@@ -103,6 +103,11 @@ final class MemoComposeViewController: BaseViewController {
             showSaveError()
         } else if result == .empty {
             showAlert(title: "Enter a memo title or body".localized())
+        } else if result == .emptyAfterMerge {
+            showAlert(
+                title: "Could not merge changes".localized(),
+                message: "Another device cleared the remaining text, leaving the memo empty. Edit the memo before saving.".localized()
+            )
         } else if result == .deletedRemotely {
             view.endEditing(true)
             hasHandledDismissSave = true
@@ -129,8 +134,8 @@ final class MemoComposeViewController: BaseViewController {
         showAlert(title: "Could not save memo".localized())
     }
 
-    private func showAlert(title: String) {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+    private func showAlert(title: String, message: String? = nil) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Close".localized(), style: .cancel))
         present(alert, animated: true)
     }
@@ -142,7 +147,7 @@ final class MemoComposeViewController: BaseViewController {
         case .updatedReadingView:
             memoComposeView.configure(memo: composeViewModel.memo)
             updateCharacter()
-            updateMode()
+            updateMode(resetReadingScrollOffset: false)
         case .deletedWhileReading:
             hasHandledDismissSave = true
             if navigationController?.topViewController === self {
@@ -151,8 +156,8 @@ final class MemoComposeViewController: BaseViewController {
         }
     }
 
-    private func updateMode() {
-        memoComposeView.setEditing(composeViewModel.isEditing)
+    private func updateMode(resetReadingScrollOffset: Bool = true) {
+        memoComposeView.setEditing(composeViewModel.isEditing, resetReadingScrollOffset: resetReadingScrollOffset)
         composeRightBarButtons()
     }
 

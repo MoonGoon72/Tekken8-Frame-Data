@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 final class MemoRecoverySnapshotListViewModel {
     @Published private(set) var snapshots: [MemoRecoverySnapshotSummary] = []
+    @Published private(set) var loadFailed = false
 
     private let snapshotStore: any MemoRecoverySnapshotStoring
     private let analytics: AnalyticsClient
@@ -17,7 +18,13 @@ final class MemoRecoverySnapshotListViewModel {
     }
 
     func reload() {
-        snapshots = (try? snapshotStore.listSnapshots()) ?? []
+        do {
+            snapshots = try snapshotStore.listSnapshots()
+            loadFailed = false
+        } catch {
+            snapshots = []
+            loadFailed = true
+        }
     }
 
     func logScreenViewed() {

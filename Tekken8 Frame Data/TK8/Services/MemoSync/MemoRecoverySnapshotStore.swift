@@ -75,16 +75,21 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
     private let fileManager: FileManager
     private let codec: MemoBackupCodec
     private let now: () -> Date
+    private let setDirectoryResourceValues: (inout URL, URLResourceValues) throws -> Void
 
     init(
         directoryURL: URL? = nil,
         fileManager: FileManager = .default,
         codec: MemoBackupCodec = MemoBackupCodec(),
-        now: @escaping () -> Date = Date.init
+        now: @escaping () -> Date = Date.init,
+        setDirectoryResourceValues: @escaping (inout URL, URLResourceValues) throws -> Void = {
+            try $0.setResourceValues($1)
+        }
     ) {
         self.fileManager = fileManager
         self.codec = codec
         self.now = now
+        self.setDirectoryResourceValues = setDirectoryResourceValues
         if let directoryURL {
             self.directoryURL = directoryURL
         } else {
@@ -160,7 +165,7 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
         var resourceValues = URLResourceValues()
         resourceValues.isExcludedFromBackup = true
         var mutableURL = directoryURL
-        try? mutableURL.setResourceValues(resourceValues)
+        try setDirectoryResourceValues(&mutableURL, resourceValues)
     }
 
     private func loadRawIndex() throws -> [MemoRecoverySnapshotSummary] {

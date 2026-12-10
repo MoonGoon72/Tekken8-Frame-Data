@@ -5,6 +5,7 @@ import Foundation
 final class MemoComposeViewModel {
     enum SaveResult: Equatable {
         case empty
+        case emptyAfterMerge
         case skipped
         case persisted
         case failed
@@ -44,7 +45,10 @@ final class MemoComposeViewModel {
         draftID = draft?.id ?? memo?.id ?? UUID()
         restoredDraft = draft
         self.memo = memo
-        editBaseline = memo
+        editBaseline = draft?.memo ?? memo
+        if let draftMemo = draft?.memo, let memo, memo != draftMemo {
+            latestRemoteMemo = memo
+        }
         isEditing = memo == nil || draft != nil
         characterName = draft?.characterName ?? memo?.characterName ?? "common"
         isPinned = draft?.isPinned ?? memo?.isPinned ?? false
@@ -53,6 +57,7 @@ final class MemoComposeViewModel {
     func beginEditing() {
         editBaseline = memo
         latestRemoteMemo = nil
+        wasDeletedRemotelyWhileEditing = false
         isEditing = true
         analytics.log(.memoComposeStarted(mode: memo == nil ? .create : .edit))
     }
@@ -66,10 +71,11 @@ final class MemoComposeViewModel {
     }
 
     func autosave(title: String, body: String) -> UUID? {
-        guard persist(title: title, body: body, isLeavingEditor: true) == .failed else { return nil }
+        let result = persist(title: title, body: body, isLeavingEditor: true)
+        guard result == .failed || result == .emptyAfterMerge else { return nil }
         draftStore.retain(MemoDraft(
             id: draftID,
-            memo: memo,
+            memo: editBaseline ?? memo,
             title: title,
             rawBody: body,
             characterName: characterName,
@@ -100,9 +106,12 @@ final class MemoComposeViewModel {
 
     func togglePin(title: String, body: String) -> Bool {
         isPinned.toggle()
-        if !isEditing, persist(title: title, body: body, isLeavingEditor: false) == .failed {
-            isPinned.toggle()
-            return false
+        if !isEditing {
+            let result = persist(title: title, body: body, isLeavingEditor: false)
+            if result == .failed || result == .emptyAfterMerge {
+                isPinned.toggle()
+                return false
+            }
         }
         return true
     }
@@ -116,6 +125,21 @@ final class MemoComposeViewModel {
             storedBody = baseline.body
         } else {
             storedBody = title + "\n" + body
+        }
+        var effectiveLatest = latestRemoteMemo
+        var effectiveDeletedRemotely = wasDeletedRemotelyWhileEditing
+        if let currentID = memo?.id {
+            do {
+                if let stored = try memoViewModel.latestMemo(id: currentID) {
+                    effectiveLatest = stored != baseline ? stored : nil
+                    effectiveDeletedRemotely = false
+                } else {
+                    effectiveLatest = nil
+                    effectiveDeletedRemotely = true
+                }
+            } catch {
+                // Keep last observed remote refresh state when repository lookup fails.
+            }
         }
         switch memoSaveDecision(
             memo: baseline,
@@ -132,12 +156,12 @@ final class MemoComposeViewModel {
         case .unchanged:
             clearRestoredDraft()
             analytics.log(.memoSaveSkipped(mode: mode, reason: .noChanges))
-            if wasDeletedRemotelyWhileEditing {
+            if effectiveDeletedRemotely {
                 wasDeletedRemotelyWhileEditing = false
                 return .deletedRemotely
             }
-            if let latestRemoteMemo {
-                adopt(latestRemoteMemo)
+            if let effectiveLatest {
+                adopt(effectiveLatest)
             }
             return .skipped
         case .create, .update:
@@ -159,7 +183,7 @@ final class MemoComposeViewModel {
                     updated.title = title
                     updated.body = storedBody
                     updated.isPinned = isPinned
-                    if let baseline, let latest = latestRemoteMemo {
+                    if let baseline, let latest = effectiveLatest {
                         updated = latest
                         if characterName != baseline.characterName { updated.characterName = characterName }
                         if isPinned != baseline.isPinned { updated.isPinned = isPinned }
@@ -168,6 +192,10 @@ final class MemoComposeViewModel {
                         if changedTitle { updated.title = title }
                         if changedTitle || changedBody {
                             updated.body = updated.title + "\n" + (changedBody ? body : latest.rawBody)
+                            if updated.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                               updated.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                return .emptyAfterMerge
+                            }
                         }
                         if updated.characterName == latest.characterName, updated.isPinned == latest.isPinned,
                            latest.hasSameContent(title: updated.title, body: updated.body) {
@@ -178,7 +206,7 @@ final class MemoComposeViewModel {
                         }
                     }
                     let saved = try memoViewModel.update(memo: updated, onPersisted: recordPersistence)
-                    if saved == nil, wasDeletedRemotelyWhileEditing {
+                    if saved == nil, effectiveDeletedRemotely {
                         try memoViewModel.create(
                             character: characterName,
                             title: title,

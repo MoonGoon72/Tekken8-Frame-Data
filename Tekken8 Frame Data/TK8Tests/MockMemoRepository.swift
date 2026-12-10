@@ -10,6 +10,7 @@ final class MockMemoRepository: MemoRepository {
     var memos: [Memo] = []
     var saveError: Error?
     var updateError: Error?
+    private(set) var updateCallCount = 0
     var updateTimestamp: Date?
     var deleteError: Error?
     var fetchError: Error?
@@ -27,6 +28,7 @@ final class MockMemoRepository: MemoRepository {
     }
 
     func update(memo: Memo) throws -> Memo? {
+        updateCallCount += 1
         if let error = updateError { throw error }
         guard let index = memos.firstIndex(where: { $0.id == memo.id }) else { return nil }
         var savedMemo = memo

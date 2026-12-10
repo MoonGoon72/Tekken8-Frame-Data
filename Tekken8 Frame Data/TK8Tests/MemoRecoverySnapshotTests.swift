@@ -529,6 +529,70 @@ final class MemoRecoverySnapshotTests: XCTestCase {
                        [snapshot.fileName, "index.json"])
     }
 
+    func testCorruptIndexShowsLoadErrorAndRetryRecoversSnapshotList() throws {
+        let store = FileMemoRecoverySnapshotStore(directoryURL: tempDirectory)
+        let memo = Memo(id: UUID(), characterName: "Jin", title: "Recovery", body: "Recovery",
+                        isPinned: false, updatedAt: Date())
+        let snapshot = try XCTUnwrap(store.saveSnapshot(memos: [memo], reason: .beforeInitialSync))
+        let index = tempDirectory.appendingPathComponent("index.json")
+        let originalIndex = try Data(contentsOf: index)
+        try Data("{incomplete".utf8).write(to: index)
+        let viewModel = MemoRecoverySnapshotListViewModel(snapshotStore: store, analytics: analytics)
+        let controller = MemoRecoverySnapshotListViewController(viewModel: viewModel) { _ in
+            fatalError("Unexpected snapshot selection")
+        }
+        controller.loadViewIfNeeded()
+        controller.view.frame = CGRect(x: 0, y: 0, width: 320, height: 568)
+        controller.traitOverrides.userInterfaceStyle = .dark
+        controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraExtraExtraLarge
+        controller.view.layoutIfNeeded()
+
+        XCTAssertTrue(viewModel.loadFailed)
+        XCTAssertTrue(viewModel.snapshots.isEmpty)
+        XCTAssertEqual(controller.tableView.backgroundView?.accessibilityIdentifier, "memo_recovery_error_state")
+        XCTAssertFalse(controller.tableView.isScrollEnabled)
+        XCTAssertFalse(descendants(controller.view).contains { $0.accessibilityIdentifier == "memo_recovery_empty_state" })
+        let retry = try XCTUnwrap(descendants(controller.view).first {
+            $0.accessibilityIdentifier == "memo_recovery_retry_button"
+        } as? UIButton)
+        XCTAssertGreaterThanOrEqual(retry.bounds.height, 44)
+
+        try originalIndex.write(to: index, options: .atomic)
+        retry.sendActions(for: .touchUpInside)
+
+        XCTAssertFalse(viewModel.loadFailed)
+        XCTAssertEqual(viewModel.snapshots.map(\.id), [snapshot.id])
+        XCTAssertNil(controller.tableView.backgroundView)
+        XCTAssertTrue(controller.tableView.isScrollEnabled)
+        XCTAssertEqual(controller.tableView(controller.tableView, numberOfRowsInSection: 0), 1)
+    }
+
+    func testSnapshotDirectorySetsBackupExclusionResourceValue() throws {
+        let store = FileMemoRecoverySnapshotStore(directoryURL: tempDirectory)
+        let memo = Memo(id: UUID(), characterName: "Jin", title: "Recovery", body: "Recovery",
+                        isPinned: false, updatedAt: Date())
+
+        XCTAssertNotNil(try store.saveSnapshot(memos: [memo], reason: .beforeInitialSync))
+
+        let directory = URL(fileURLWithPath: tempDirectory.path, isDirectory: true)
+        XCTAssertEqual(try directory.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
+    func testSnapshotSavePropagatesBackupExclusionFailureBeforeWritingFiles() throws {
+        let expected = CocoaError(.fileWriteNoPermission)
+        let store = FileMemoRecoverySnapshotStore(directoryURL: tempDirectory, setDirectoryResourceValues: { _, values in
+            XCTAssertEqual(values.isExcludedFromBackup, true)
+            throw expected
+        })
+        let memo = Memo(id: UUID(), characterName: "Jin", title: "Recovery", body: "Recovery",
+                        isPinned: false, updatedAt: Date())
+
+        XCTAssertThrowsError(try store.saveSnapshot(memos: [memo], reason: .beforeInitialSync)) { error in
+            XCTAssertEqual(error as? CocoaError, expected)
+        }
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path).isEmpty)
+    }
+
     func testRestoreRequiresPersistedBeforeRestoreSnapshot() async throws {
         let repository = MockMemoRepository()
         let current = try repository.save(character: "Jin", title: "Current", body: "Current", isPinned: false)

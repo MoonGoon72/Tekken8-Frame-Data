@@ -19,17 +19,49 @@ final class MemoRecoverySnapshotListViewController: UIViewController {
         return table
     }()
 
-    private let emptyStateView: UIView = {
-        let container = UIView()
-        container.accessibilityIdentifier = "memo_recovery_empty_state"
+    private lazy var emptyStateView = Self.makeStateView(
+        identifier: "memo_recovery_empty_state",
+        symbol: "clock.arrow.circlepath",
+        title: "No recovery points yet".localized(),
+        detail: "Recovery points are created automatically before your first sync, before remote overwrites or deletions, and before a restore.".localized()
+    )
 
-        let icon = UIImageView(image: UIImage(systemName: "clock.arrow.circlepath"))
+    private lazy var errorStateView: UIView = {
+        let retryButton = UIButton(type: .system)
+        retryButton.setTitle("Retry".localized(), for: .normal)
+        retryButton.titleLabel?.font = .preferredFont(forTextStyle: .body)
+        retryButton.titleLabel?.adjustsFontForContentSizeCategory = true
+        retryButton.titleLabel?.numberOfLines = 0
+        retryButton.titleLabel?.textAlignment = .center
+        retryButton.accessibilityIdentifier = "memo_recovery_retry_button"
+        retryButton.addTarget(self, action: #selector(retryLoading), for: .touchUpInside)
+        retryButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        return Self.makeStateView(
+            identifier: "memo_recovery_error_state",
+            symbol: "exclamationmark.circle",
+            title: "Could not load recovery points".localized(),
+            detail: "The recovery point list is unavailable. Try loading it again.".localized(),
+            action: retryButton
+        )
+    }()
+
+    private static func makeStateView(
+        identifier: String,
+        symbol: String,
+        title: String,
+        detail: String,
+        action: UIButton? = nil
+    ) -> UIView {
+        let container = UIScrollView()
+        container.accessibilityIdentifier = identifier
+
+        let icon = UIImageView(image: UIImage(systemName: symbol))
         icon.tintColor = .tkSecondaryText
         icon.contentMode = .scaleAspectFit
         icon.isAccessibilityElement = false
 
         let titleLabel = UILabel()
-        titleLabel.text = "No recovery points yet".localized()
+        titleLabel.text = title
         titleLabel.font = .preferredFont(forTextStyle: .headline)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.textColor = .tkPrimaryText
@@ -37,7 +69,7 @@ final class MemoRecoverySnapshotListViewController: UIViewController {
         titleLabel.numberOfLines = 0
 
         let detailLabel = UILabel()
-        detailLabel.text = "Recovery points are created automatically before your first sync, before remote overwrites or deletions, and before a restore.".localized()
+        detailLabel.text = detail
         detailLabel.font = .preferredFont(forTextStyle: .subheadline)
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.textColor = .tkSecondaryText
@@ -45,20 +77,32 @@ final class MemoRecoverySnapshotListViewController: UIViewController {
         detailLabel.numberOfLines = 0
 
         let stack = UIStackView(arrangedSubviews: [icon, titleLabel, detailLabel])
+        if let action {
+            stack.addArrangedSubview(action)
+        }
         stack.axis = .vertical
         stack.alignment = .fill
         stack.spacing = 12
         stack.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(stack)
 
+        let content = container.contentLayoutGuide
+        let frame = container.frameLayoutGuide
+        let preferredHeight = content.heightAnchor.constraint(equalTo: frame.heightAnchor)
+        preferredHeight.priority = .defaultLow
         NSLayoutConstraint.activate([
             icon.heightAnchor.constraint(equalToConstant: 40),
-            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            stack.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 28),
-            stack.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -28)
+            preferredHeight,
+            content.heightAnchor.constraint(greaterThanOrEqualTo: frame.heightAnchor),
+            stack.centerYAnchor.constraint(equalTo: content.centerYAnchor),
+            stack.topAnchor.constraint(greaterThanOrEqualTo: content.topAnchor, constant: 16),
+            stack.bottomAnchor.constraint(lessThanOrEqualTo: content.bottomAnchor, constant: -16),
+            stack.leadingAnchor.constraint(equalTo: content.leadingAnchor, constant: 28),
+            stack.trailingAnchor.constraint(equalTo: content.trailingAnchor, constant: -28),
+            content.widthAnchor.constraint(equalTo: frame.widthAnchor)
         ])
         return container
-    }()
+    }
 
     init(
         viewModel: MemoRecoverySnapshotListViewModel,
@@ -90,10 +134,8 @@ final class MemoRecoverySnapshotListViewController: UIViewController {
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(UITableViewCell.self, forCellReuseIdentifier: Self.cellIdentifier)
-        tableView.backgroundView = emptyStateView
-
-        viewModel.$snapshots
-            .sink { [weak self] _ in
+        viewModel.$snapshots.combineLatest(viewModel.$loadFailed)
+            .sink { [weak self] _, _ in
                 DispatchQueue.main.async { self?.updateUI() }
             }
             .store(in: &subscriptions)
@@ -113,8 +155,22 @@ final class MemoRecoverySnapshotListViewController: UIViewController {
         viewModel.logScreenViewed()
     }
 
+    @objc private func retryLoading() {
+        viewModel.reload()
+        updateUI()
+    }
+
     private func updateUI() {
-        emptyStateView.isHidden = !viewModel.snapshots.isEmpty
+        let background: UIView?
+        if viewModel.loadFailed {
+            background = errorStateView
+        } else {
+            background = viewModel.snapshots.isEmpty ? emptyStateView : nil
+        }
+        if tableView.backgroundView !== background {
+            tableView.backgroundView = background
+        }
+        tableView.isScrollEnabled = background == nil
         tableView.reloadData()
     }
 }

@@ -4,6 +4,7 @@ import Foundation
 @MainActor
 protocol MemoSyncStorage {
     func fetchPendingChanges() throws -> [MemoCloudRecordChange]
+    func fetchPendingChanges(ids: Set<UUID>) throws -> [MemoCloudRecordChange]
     func hasPendingChange(_ change: MemoCloudRecordChange) throws -> Bool
     func upsertPendingChanges(_ changes: [MemoCloudRecordChange]) throws
     func removePendingChanges(ids: [UUID], matching operation: MemoCloudPendingOperation?) throws
@@ -12,8 +13,22 @@ protocol MemoSyncStorage {
     func fetchPayload(id: UUID) throws -> SyncedMemoPayload?
     func upsertRemotePayload(_ payload: SyncedMemoPayload) throws
     func deleteLocalMemo(id: UUID) throws -> Bool
+    func applyRemoteDeletion(id: UUID) throws -> Bool
     func updateCloudSystemFields(_ data: Data?, for id: UUID) throws
     func clearAllCloudSystemFields() throws
+}
+
+extension MemoSyncStorage {
+    func applyRemoteDeletion(id: UUID) throws -> Bool {
+        let didDeleteMemo = try deleteLocalMemo(id: id)
+        try removePendingChanges(ids: [id], matching: nil)
+        return didDeleteMemo
+    }
+
+    func fetchPendingChanges(ids: Set<UUID>) throws -> [MemoCloudRecordChange] {
+        guard !ids.isEmpty else { return [] }
+        return try fetchPendingChanges().filter { ids.contains($0.id) }
+    }
 }
 
 @MainActor
@@ -25,7 +40,17 @@ final class CoreDataMemoSyncStorage: MemoSyncStorage {
     }
 
     func fetchPendingChanges() throws -> [MemoCloudRecordChange] {
+        try fetchPendingChanges(matching: nil)
+    }
+
+    func fetchPendingChanges(ids: Set<UUID>) throws -> [MemoCloudRecordChange] {
+        guard !ids.isEmpty else { return [] }
+        return try fetchPendingChanges(matching: NSPredicate(format: "memoID IN %@", Array(ids)))
+    }
+
+    private func fetchPendingChanges(matching predicate: NSPredicate?) throws -> [MemoCloudRecordChange] {
         let request = PendingMemoSyncEntity.fetchRequest()
+        request.predicate = predicate
         request.sortDescriptors = [NSSortDescriptor(key: "updatedAt", ascending: true)]
         return try coreDataManager.fetch(request).compactMap { row in
             guard let id = row.memoID, let operation = row.operation.flatMap(MemoCloudPendingOperation.init(rawValue:)) else {
@@ -121,6 +146,27 @@ final class CoreDataMemoSyncStorage: MemoSyncStorage {
             throw error
         }
         return true
+    }
+
+    func applyRemoteDeletion(id: UUID) throws -> Bool {
+        let memoRequest = MemoEntity.fetchRequest()
+        memoRequest.predicate = NSPredicate(format: "id == %@", id as CVarArg)
+        let memos = try coreDataManager.fetch(memoRequest)
+
+        let outboxRequest = PendingMemoSyncEntity.fetchRequest()
+        outboxRequest.predicate = NSPredicate(format: "memoID == %@", id as CVarArg)
+        let outboxRows = try coreDataManager.fetch(outboxRequest)
+
+        let deletedObjects: [NSManagedObject] = memos + outboxRows
+        guard !deletedObjects.isEmpty else { return false }
+        deletedObjects.forEach(coreDataManager.delete)
+        do {
+            try coreDataManager.saveContext()
+        } catch {
+            deletedObjects.forEach { coreDataManager.context.refresh($0, mergeChanges: false) }
+            throw error
+        }
+        return !memos.isEmpty
     }
 
     func updateCloudSystemFields(_ data: Data?, for id: UUID) throws {

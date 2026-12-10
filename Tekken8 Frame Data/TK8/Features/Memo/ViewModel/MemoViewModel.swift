@@ -39,6 +39,10 @@ final class MemoViewModel: ObservableObject {
         applyFilter()
     }
 
+    func latestMemo(id: UUID) throws -> Memo? {
+        try memoRepository.fetchMemos().first { $0.id == id }
+    }
+
     func create(character: String, title: String, body: String, isPinned: Bool, onPersisted: (Memo) -> Void = { _ in }) throws {
         let savedMemo = try memoRepository.save(character: character, title: title, body: body, isPinned: isPinned)
         onPersisted(savedMemo)

@@ -98,10 +98,8 @@ final class CloudKitMemoSyncTransport: MemoCloudSyncTransport {
         let decodedState: CKSyncEngine.State.Serialization? = stateSerialization.flatMap {
             try? JSONDecoder().decode(CKSyncEngine.State.Serialization.self, from: $0)
         }
-        let token = UUID()
+        let token = activateToken()
         let bridge = EngineDelegate(transport: self, token: token)
-        activeEngineToken = token
-        isChangingAccount = false
         let configuration = CKSyncEngine.Configuration(
             database: container.privateCloudDatabase,
             stateSerialization: decodedState,
@@ -200,6 +198,17 @@ final class CloudKitMemoSyncTransport: MemoCloudSyncTransport {
 
     private func recordID(for id: UUID) -> CKRecord.ID {
         CKRecord.ID(recordName: id.uuidString, zoneID: zoneID)
+    }
+
+    func activateTokenForTesting() -> UUID {
+        activateToken()
+    }
+
+    private func activateToken() -> UUID {
+        let token = UUID()
+        activeEngineToken = token
+        isChangingAccount = false
+        return token
     }
 
     fileprivate func isActive(token: UUID) -> Bool {

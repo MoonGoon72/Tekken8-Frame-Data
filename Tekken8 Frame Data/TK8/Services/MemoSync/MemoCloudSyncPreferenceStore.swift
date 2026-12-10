@@ -14,6 +14,7 @@ protocol MemoCloudSyncPreferenceStore: AnyObject {
     var hasCompletedInitialSync: Bool { get set }
     var pendingSaveIDs: Set<UUID> { get set }
     var pendingDeleteIDs: Set<UUID> { get set }
+    var appliedReplayDeletionIDs: Set<UUID> { get set }
 }
 
 @MainActor
@@ -74,6 +75,17 @@ final class UserDefaultsMemoCloudSyncPreferenceStore: MemoCloudSyncPreferenceSto
         }
     }
 
+    var appliedReplayDeletionIDs: Set<UUID> {
+        get {
+            let raw = (try? manager.fetch([String].self, forKey: Key.appliedReplayDeletionIDs)) ?? []
+            return Set(raw.compactMap(UUID.init(uuidString:)))
+        }
+        set {
+            let sorted = newValue.map(\.uuidString).sorted()
+            try? manager.update(sorted, forKey: Key.appliedReplayDeletionIDs)
+        }
+    }
+
     private struct OptionalBox<Value: Codable>: Codable {
         let value: Value?
     }
@@ -86,5 +98,6 @@ final class UserDefaultsMemoCloudSyncPreferenceStore: MemoCloudSyncPreferenceSto
         static let hasCompletedInitialSync = "memo_icloud_has_completed_initial_sync"
         static let pendingSaveIDs = "memo_icloud_pending_save_ids"
         static let pendingDeleteIDs = "memo_icloud_pending_delete_ids"
+        static let appliedReplayDeletionIDs = "memo_icloud_applied_replay_deletion_ids"
     }
 }

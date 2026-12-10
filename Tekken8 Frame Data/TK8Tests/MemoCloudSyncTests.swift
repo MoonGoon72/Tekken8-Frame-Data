@@ -1,3 +1,4 @@
+import CloudKit
 import Combine
 import Foundation
 import UIKit
@@ -344,7 +345,7 @@ final class MemoCloudSyncTests: XCTestCase {
         let afterLocalWin = try XCTUnwrap(try storage.fetchPayload(id: memoID))
         XCTAssertEqual(afterLocalWin.title, "Offline A2")
         XCTAssertEqual(afterLocalWin.cloudSystemFields, Data("tag-v3".utf8))
-        XCTAssertTrue(preferences.pendingSaveIDs.contains(memoID))
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.save(memoID)))
     }
 
     func testPinOnlyTogglePreservesUpdatedAtAndSyncsAcrossDevicesViaPinUpdatedAt() async throws {
@@ -396,7 +397,7 @@ final class MemoCloudSyncTests: XCTestCase {
         XCTAssertEqual(merged.title, "EWGF v2", "Newer local body must win")
         XCTAssertTrue(merged.isPinned, "Newer remote pin toggle must win independently of updatedAt")
         XCTAssertEqual(merged.pinUpdatedAt, originalUpdatedAt.addingTimeInterval(60))
-        XCTAssertTrue(preferences.pendingSaveIDs.contains(saved.id), "Merged winner must push back to cloud")
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.save(saved.id)), "Merged winner must push back to cloud")
     }
 
     func testOfflineDeletionPersistsInPendingQueueAndPropagatesOnReconnect() async throws {
@@ -413,7 +414,7 @@ final class MemoCloudSyncTests: XCTestCase {
         transport.sendError = MemoCloudSyncError.failure(.network)
         try repo.delete(memo: memo)
         await service.syncNow()
-        XCTAssertTrue(preferences.pendingDeleteIDs.contains(memo.id))
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.delete(memo.id)))
         XCTAssertEqual(service.syncState, .error(.network))
         XCTAssertTrue(try repo.fetchMemos().isEmpty, "Stale server record must not resurrect offline deletion")
 
@@ -430,7 +431,7 @@ final class MemoCloudSyncTests: XCTestCase {
         await relaunchedService.reconcileNow()
         XCTAssertTrue(relaunchedTransport.deletedRecordIDs.contains(memo.id))
         XCTAssertNil(relaunchedTransport.cloudRecords[memo.id])
-        XCTAssertTrue(preferences.pendingDeleteIDs.isEmpty)
+        XCTAssertTrue(try storage.fetchPendingChanges().isEmpty)
     }
 
     func testAccountSignOutAndAccountSwitchPreserveLocalMemosAndResetMetadata() async throws {
@@ -442,7 +443,6 @@ final class MemoCloudSyncTests: XCTestCase {
         purchases.setEntitlement(.adFree)
         await service.reconcileNow()
         await transport.deliverEvent(.stateUpdated(Data("token-account-A".utf8)))
-        preferences.pendingDeleteIDs = [UUID()]
         XCTAssertNotNil(preferences.stateSerialization)
         XCTAssertNotNil(try storage.fetchPayload(id: memo.id)?.cloudSystemFields)
 
@@ -451,11 +451,18 @@ final class MemoCloudSyncTests: XCTestCase {
         XCTAssertEqual(service.syncState, .accountUnavailable(.noAccount))
         XCTAssertEqual(try repo.fetchMemos().map(\.id), [memo.id])
 
-        // Account switch preserves local memos, wipes Account A metadata/deletes, and syncs fresh with Account B.
+        // A new engine checks account status after sign-out. A switch from
+        // that engine clears the old account’s metadata and pending deletes.
+        await service.reconcileNow()
+        preferences.pendingDeleteIDs = [UUID()]
+        let oldAccountID = UUID()
+        try storage.upsertPendingChanges([.delete(oldAccountID)])
         transport.cloudRecords.removeAll()
         await transport.deliverEvent(.accountChanged(.switchAccounts))
         XCTAssertNil(preferences.stateSerialization)
         XCTAssertTrue(preferences.pendingDeleteIDs.isEmpty)
+        XCTAssertFalse(try storage.fetchPendingChanges().contains(.delete(oldAccountID)))
+        XCTAssertFalse(transport.deletedRecordIDs.contains(oldAccountID))
         XCTAssertEqual(try repo.fetchMemos().map(\.id), [memo.id])
         XCTAssertEqual(transport.cloudRecords[memo.id]?.title, "Hayashida")
     }
@@ -506,6 +513,10 @@ final class MemoCloudSyncTests: XCTestCase {
         XCTAssertEqual(composeVM.memo?.title, "Remote V2")
         XCTAssertEqual(composeVM.characterName, "Kazuya")
         XCTAssertTrue(composeVM.isPinned)
+        let readingViews = descendants(of: composeVC.view).filter { !$0.isHidden }
+        XCTAssertTrue(readingViews.compactMap { ($0 as? UILabel)?.text }.contains("Remote V2"))
+        XCTAssertTrue(readingViews.compactMap { ($0 as? UITextView)?.attributedText?.string }
+            .contains("Updated from iPad"))
 
         // 2. Editing mode protects active input from remote update AND remote deletion.
         composeVM.beginEditing()
@@ -616,6 +627,504 @@ final class MemoCloudSyncTests: XCTestCase {
         XCTAssertEqual(transport.cloudRecords[importedUpdate.id]?.title, "Free Backup Updated")
         XCTAssertFalse(transport.scheduledHistory.contains(.save(keepNewerLocal.id)), "Skipped older backup memo must not re-upload")
     }
+    func testOutboxCommitsAndRollsBackWithAllRepositoryWrites() throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData)
+        let failure = CocoaError(.fileWriteOutOfSpace)
+        coreData.saveError = failure
+        XCTAssertThrowsError(try repo.save(character: "Jin", title: "Fail", body: "Fail", isPinned: false))
+        XCTAssertTrue(try storage.fetchPendingChanges().isEmpty)
+        XCTAssertTrue(try repo.fetchMemos().isEmpty)
+
+        coreData.saveError = nil
+        let original = try repo.save(character: "Jin", title: "Original", body: "Original", isPinned: false)
+        XCTAssertEqual(try storage.fetchPendingChanges(), [.save(original.id)])
+        var edited = original
+        edited.isPinned = true
+        var imported = testPayload(title: "Imported").memo
+        imported.updatedAt = Date()
+
+        coreData.saveError = failure
+        XCTAssertThrowsError(try repo.update(memo: edited))
+        XCTAssertThrowsError(try repo.delete(memo: original))
+        XCTAssertThrowsError(try repo.upsert(memos: [imported]))
+        XCTAssertThrowsError(try repo.restore(memos: [edited, imported]))
+        XCTAssertEqual(try repo.fetchMemos(), [original])
+        XCTAssertEqual(try storage.fetchPendingChanges(), [.save(original.id)])
+        coreData.saveError = nil
+
+        _ = try repo.upsert(memos: [imported])
+        try repo.delete(memo: original)
+        XCTAssertEqual(Set(try storage.fetchPendingChanges().map(\.id)), [original.id, imported.id])
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.delete(original.id)))
+        _ = try repo.restore(memos: [edited])
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.save(original.id)))
+        XCTAssertFalse(try storage.fetchPendingChanges().contains(.delete(original.id)))
+    }
+
+    func testSyncOffAndLockedQueueEditsAndDeletesUntilReenabled() async throws {
+        let repo = DefaultMemoRepository(coreDataManager: coreData) { [weak service] in service?.handleLocalChange($0) }
+        let deletedOff = try repo.save(character: "Jin", title: "Delete off", body: "", isPinned: false)
+        let deletedLocked = try repo.save(character: "Jin", title: "Delete locked", body: "", isPinned: false)
+        var edited = try repo.save(character: "Jin", title: "Edit", body: "Edit", isPinned: false)
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+
+        await service.setUserSyncEnabledAndWait(false)
+        edited.body = "Edited offline"
+        _ = try repo.update(memo: edited)
+        try repo.delete(memo: deletedOff)
+        purchases.setEntitlement(.notPurchased)
+        await service.setUserSyncEnabledAndWait(true)
+        try repo.delete(memo: deletedLocked)
+        await service.syncNow()
+
+        XCTAssertEqual(service.syncState, .locked)
+        XCTAssertEqual(transport.cloudRecords[edited.id]?.body, "Edit")
+        XCTAssertNotNil(transport.cloudRecords[deletedOff.id])
+        XCTAssertNotNil(transport.cloudRecords[deletedLocked.id])
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.delete(deletedOff.id)))
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.delete(deletedLocked.id)))
+
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+        XCTAssertEqual(transport.cloudRecords[edited.id]?.body, "Edited offline")
+        XCTAssertNil(transport.cloudRecords[deletedOff.id])
+        XCTAssertNil(transport.cloudRecords[deletedLocked.id])
+        XCTAssertTrue(try storage.fetchPendingChanges().isEmpty)
+    }
+
+    func testMigratesLegacyQueueWithoutOverwritingNewerTransactionalIntent() async throws {
+        preferences.hasCompletedInitialSync = true
+        let memo = testPayload(title: "Legacy save")
+        let oldDelete = UUID()
+        let newerDelete = UUID()
+        try storage.upsertRemotePayload(memo)
+        try storage.upsertPendingChanges([.delete(newerDelete)])
+        preferences.pendingSaveIDs = [memo.id, newerDelete]
+        preferences.pendingDeleteIDs = [oldDelete]
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+
+        XCTAssertEqual(transport.cloudRecords[memo.id]?.title, memo.title)
+        XCTAssertEqual(transport.deletedRecordIDs, [oldDelete, newerDelete])
+        XCTAssertTrue(preferences.pendingSaveIDs.isEmpty)
+        XCTAssertTrue(preferences.pendingDeleteIDs.isEmpty)
+    }
+
+    func testOldAcknowledgementsKeepNewerSaveAndOppositeOperations() async throws {
+        preferences.hasCompletedInitialSync = true
+        purchases.setEntitlement(.adFree)
+        await service.reconcileNow()
+        let repo = DefaultMemoRepository(coreDataManager: coreData)
+        let original = try repo.save(character: "Jin", title: "Note", body: "v1", isPinned: false)
+        let sentV1 = try XCTUnwrap(storage.fetchPayload(id: original.id))
+        var newer = original
+        newer.body = "v2"
+        _ = try repo.update(memo: newer)
+        await transport.deliverEvent(.savedRecords([sentV1]))
+        XCTAssertEqual(try storage.fetchPendingChanges(), [.save(original.id)])
+        try repo.delete(memo: newer)
+        await transport.deliverEvent(.savedRecords([sentV1]))
+        XCTAssertEqual(try storage.fetchPendingChanges(), [.delete(original.id)])
+        try repo.restore(memos: [newer])
+        await transport.deliverEvent(.deletedRecords([original.id]))
+        XCTAssertEqual(try storage.fetchPendingChanges(), [.save(original.id)])
+    }
+
+    func testCloudKitDeleteAndSaveFailureClassification() {
+        let id = UUID()
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapDeleteResult(id: id, error: CKError(.unknownItem)),
+                       .deletedRecords([id]))
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapDeleteResult(id: id, error: CKError(.zoneNotFound)),
+                       .deletedRecords([id]))
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapDeleteResult(id: id, error: CKError(.networkFailure)),
+                       .failedRecordDeletes([.init(id: id, failureCode: .network)]))
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapSaveFailure(id: id, error: CKError(.zoneNotFound)).kind, .zoneNotFound)
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapSaveFailure(id: id, error: CKError(.userDeletedZone)).kind, .userDeletedZone)
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapSaveFailure(id: id, error: CKError(.serverRecordChanged)).kind, .serverRecordChanged)
+    }
+
+    func testCloudKitFetchZoneErrorClassification() {
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapFetchZoneError(CKError(.zoneNotFound)), .zoneDeleted(.deleted))
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapFetchZoneError(CKError(.userDeletedZone)), .zoneDeleted(.purged))
+        XCTAssertEqual(CloudKitMemoSyncTransport.mapFetchZoneError(CKError(.networkFailure)), .syncFailed(.network))
+    }
+
+    func testDeleteFailureKeepsOutboxAndCannotBecomeIdleOnSendCompletion() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        preferences.hasCompletedInitialSync = true
+        let oldSyncDate = Date(timeIntervalSince1970: 100)
+        preferences.lastSyncedAt = oldSyncDate
+        let id = UUID()
+        try storage.upsertPendingChanges([.delete(id)])
+        gated.sendEvents = [
+            .failedRecordDeletes([.init(id: id, failureCode: .network)]),
+            .syncCompleted(Date())
+        ]
+        await sync.reconcileNow()
+        XCTAssertEqual(sync.syncState, .error(.network))
+        XCTAssertEqual(preferences.lastSyncedAt, oldSyncDate)
+        XCTAssertEqual(try storage.fetchPendingChanges(), [.delete(id)])
+
+        gated.sendEvents = [.deletedRecords([id]), .syncCompleted(Date())]
+        await sync.syncNow()
+        XCTAssertTrue(try storage.fetchPendingChanges().isEmpty)
+        XCTAssertGreaterThan(try XCTUnwrap(preferences.lastSyncedAt), oldSyncDate)
+    }
+
+    func testMissingZoneClearsTagsRecreatesZoneAndRequeuesLocalMemos() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        preferences.hasCompletedInitialSync = true
+        let one = testPayload(title: "One")
+        let two = testPayload(title: "Two")
+        try storage.upsertRemotePayload(one)
+        try storage.upsertRemotePayload(two)
+        try storage.upsertPendingChanges([.save(one.id)])
+        gated.sendEvents = [.failedRecordSaves([
+            CloudKitMemoSyncTransport.mapSaveFailure(id: one.id, error: CKError(.zoneNotFound))
+        ])]
+        await sync.reconcileNow()
+
+        XCTAssertEqual(gated.zoneRecreates, 1)
+        XCTAssertNil(try storage.fetchPayload(id: one.id)?.cloudSystemFields)
+        XCTAssertNil(try storage.fetchPayload(id: two.id)?.cloudSystemFields)
+        XCTAssertTrue(try storage.fetchPendingChanges().contains(.save(two.id)))
+        XCTAssertTrue(gated.scheduled.contains(.save(two.id)))
+    }
+
+    func testMissingZoneDuringFetchRecreatesZoneAndUploadsLocalMemosInSameCycle() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        let savedCursor = Data([1])
+        preferences.stateSerialization = savedCursor
+        preferences.hasCompletedInitialSync = true
+        let local = testPayload(title: "Recover from missing zone")
+        try storage.upsertRemotePayload(local)
+        gated.fetchEvents = [CloudKitMemoSyncTransport.mapFetchZoneError(CKError(.zoneNotFound))]
+        let newSystemFields = Data([2])
+        gated.acknowledgedSaveID = local.id
+        gated.acknowledgedSystemFields = newSystemFields
+
+        await sync.reconcileNow()
+
+        XCTAssertEqual(gated.startCursors, [savedCursor])
+        XCTAssertEqual(gated.fetchCount, 1)
+        XCTAssertEqual(gated.zoneRecreates, 1)
+        XCTAssertEqual(gated.sendCount, 1)
+        let uploaded = try XCTUnwrap(gated.uploadedPayload)
+        XCTAssertEqual(uploaded.memo, local.memo)
+        XCTAssertNil(uploaded.cloudSystemFields)
+        XCTAssertEqual(try storage.fetchPayload(id: local.id)?.cloudSystemFields, newSystemFields)
+        XCTAssertTrue(try storage.fetchPendingChanges().isEmpty)
+        XCTAssertEqual(sync.syncState, .idle(lastSyncedAt: try XCTUnwrap(preferences.lastSyncedAt)))
+    }
+
+    func testZoneDeletionAndEncryptionResetRebuildButPurgeDisablesAndPreservesMemos() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        preferences.hasCompletedInitialSync = true
+        let local = testPayload(title: "Preserve")
+        try storage.upsertRemotePayload(local)
+        await sync.reconcileNow()
+
+        for reason: MemoCloudZoneDeletion in [.deleted, .encryptedDataReset] {
+            try storage.updateCloudSystemFields(local.cloudSystemFields, for: local.id)
+            await gated.deliver(.zoneDeleted(reason))
+            XCTAssertTrue(sync.isUserSyncEnabled)
+            XCTAssertNil(try storage.fetchPayload(id: local.id)?.cloudSystemFields)
+            XCTAssertTrue(try storage.fetchPendingChanges().contains(.save(local.id)))
+        }
+        XCTAssertEqual(gated.zoneRecreates, 2)
+
+        await gated.deliver(.stateUpdated(Data([1])))
+        try storage.updateCloudSystemFields(local.cloudSystemFields, for: local.id)
+        let sendsBeforePurge = gated.sendCount
+        await gated.deliver(.zoneDeleted(.purged))
+        await gated.deliver(.stateUpdated(Data([2])))
+        await sync.syncNow()
+        XCTAssertEqual(sync.syncState, .disabled)
+        XCTAssertFalse(sync.isUserSyncEnabled)
+        XCTAssertEqual(gated.sendCount, sendsBeforePurge)
+        XCTAssertNil(preferences.stateSerialization)
+        XCTAssertNil(try storage.fetchPayload(id: local.id)?.cloudSystemFields)
+        XCTAssertEqual(try storage.fetchPayload(id: local.id)?.memo, local.memo)
+    }
+
+    func testAccountAndStartSuspensionsCannotReactivateAfterDisableOrRevocation() async {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        let accountGate = SyncTestGate()
+        gated.accountGate = accountGate
+        let first = Task { await sync.reconcileNow() }
+        await accountGate.waitForEntry()
+        sync.setUserSyncEnabled(false)
+        accountGate.release()
+        await first.value
+        XCTAssertEqual(sync.syncState, .disabled)
+        XCTAssertTrue(gated.startCursors.isEmpty)
+
+        gated.accountGate = nil
+        let startGate = SyncTestGate()
+        gated.startGate = startGate
+        let second = Task { await sync.setUserSyncEnabledAndWait(true) }
+        await startGate.waitForEntry()
+        purchases.setEntitlement(.notPurchased)
+        await sync.reconcileNow()
+        startGate.release()
+        await second.value
+        XCTAssertEqual(sync.syncState, .locked)
+        XCTAssertEqual(gated.stopCount, 1)
+        XCTAssertEqual(gated.fetchCount, 0)
+        XCTAssertFalse(preferences.hasCompletedInitialSync)
+    }
+
+    func testReconcileDuringHealthyFetchKeepsTransportAndCompletesCycle() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        let gate = SyncTestGate()
+        gated.fetchGate = gate
+        let remote = testPayload(title: "Fetched by the active cycle")
+        gated.fetchEvents = [.fetchedRecords([remote])]
+        let cycle = Task { await sync.reconcileNow() }
+        await gate.waitForEntry()
+        gated.fetchGate = nil
+
+        await sync.reconcileNow()
+
+        XCTAssertEqual(gated.stopCount, 0)
+        XCTAssertEqual(gated.startCursors.count, 1)
+        XCTAssertEqual(gated.fetchCount, 1)
+        XCTAssertEqual(gated.sendCount, 0)
+        XCTAssertEqual(sync.syncState, .syncing)
+
+        gate.release()
+        await cycle.value
+
+        XCTAssertEqual(gated.sendCount, 1)
+        XCTAssertEqual(try storage.fetchPayload(id: remote.id), remote)
+        XCTAssertEqual(sync.syncState, .idle(lastSyncedAt: try XCTUnwrap(preferences.lastSyncedAt)))
+    }
+
+    func testFetchApplyPrecedesSendAndDisablingDuringSendInvalidatesCompletion() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        let fetchGate = SyncTestGate()
+        let sendGate = SyncTestGate()
+        gated.fetchGate = fetchGate
+        gated.sendGate = sendGate
+        let received = testPayload(title: "Remote before send")
+        gated.fetchEvents = [.fetchedRecords([received]), .stateUpdated(Data([3]))]
+        gated.sendEvents = [.stateUpdated(Data([4])), .syncCompleted(Date())]
+        let cycle = Task { await sync.reconcileNow() }
+        await fetchGate.waitForEntry()
+        XCTAssertNil(try storage.fetchPayload(id: received.id))
+        XCTAssertEqual(gated.sendCount, 0)
+        fetchGate.release()
+        await sendGate.waitForEntry()
+        XCTAssertEqual(try storage.fetchPayload(id: received.id), received)
+        XCTAssertEqual(preferences.stateSerialization, Data([3]))
+
+        sync.setUserSyncEnabled(false)
+        sendGate.release()
+        await cycle.value
+        XCTAssertEqual(sync.syncState, .disabled)
+        XCTAssertFalse(preferences.hasCompletedInitialSync)
+        XCTAssertNil(preferences.lastSyncedAt)
+        XCTAssertEqual(preferences.stateSerialization, Data([3]))
+    }
+
+    func testDisablingDuringFetchDropsLateRemoteEventsAndSkipsSend() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        let gate = SyncTestGate()
+        gated.fetchGate = gate
+        let late = testPayload(title: "Late record")
+        gated.fetchEvents = [.fetchedRecords([late]), .stateUpdated(Data([8])), .syncCompleted(Date())]
+        let cycle = Task { await sync.reconcileNow() }
+        await gate.waitForEntry()
+        await sync.setUserSyncEnabledAndWait(false)
+        gate.release()
+        await cycle.value
+
+        XCTAssertEqual(sync.syncState, .disabled)
+        XCTAssertNil(try storage.fetchPayload(id: late.id))
+        XCTAssertNil(preferences.stateSerialization)
+        XCTAssertFalse(preferences.hasCompletedInitialSync)
+        XCTAssertEqual(gated.sendCount, 0)
+    }
+
+    func testForegroundFetchCannotPublishSuccessAfterEntitlementRevocation() async {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        await sync.reconcileNow()
+        let previousSync = preferences.lastSyncedAt
+        let gate = SyncTestGate()
+        gated.fetchGate = gate
+        gated.fetchEvents = [.stateUpdated(Data([9])), .syncCompleted(Date())]
+
+        let foreground = Task { await sync.handleDidBecomeActive() }
+        await gate.waitForEntry()
+        purchases.setEntitlement(.notPurchased)
+        await sync.reconcileNow()
+        gate.release()
+        await foreground.value
+
+        XCTAssertEqual(sync.syncState, .locked)
+        XCTAssertEqual(preferences.lastSyncedAt, previousSync)
+        XCTAssertNil(preferences.stateSerialization)
+        XCTAssertEqual(gated.sendCount, 1)
+    }
+
+    func testStoppedCloudKitTransportDropsStaleForwardsAndRecordRequests() async {
+        let cloudKit = CloudKitMemoSyncTransport()
+        let delegate = RecordingCloudKitDelegate()
+        cloudKit.delegate = delegate
+        await cloudKit.stop()
+        let oldEngineToken = UUID()
+        let zoneID = CKRecordZone.ID(zoneName: MemoCloudSyncContainerConfig.zoneName)
+        let recordID = CKRecord.ID(recordName: UUID().uuidString, zoneID: zoneID)
+
+        await cloudKit.forward(.stateUpdated(Data([1])), token: oldEngineToken)
+        XCTAssertNil(cloudKit.buildRecord(for: recordID, token: oldEngineToken))
+        XCTAssertTrue(delegate.received.isEmpty)
+        XCTAssertEqual(delegate.payloadRequestCount, 0)
+    }
+
+    func testRemoteWriteAndDeleteFailuresHoldCursorAndRetryFromSafeState() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        preferences.hasCompletedInitialSync = true
+        let safe = Data([1])
+        let candidate = Data([2])
+        preferences.stateSerialization = safe
+        let local = testPayload(title: "Keep until deletion persists")
+        let incoming = testPayload(title: "Retry remote insert")
+        try storage.upsertRemotePayload(local)
+        try storage.upsertPendingChanges([.save(local.id)])
+        for event: MemoCloudTransportEvent in [.fetchedRecords([incoming]), .fetchedDeletions([local.id])] {
+            coreData.saveError = CocoaError(.fileWriteOutOfSpace)
+            gated.fetchEvents = [.stateUpdated(candidate), event, .syncCompleted(Date())]
+            await sync.syncNow()
+            XCTAssertEqual(sync.syncState, .error(.syncError))
+            XCTAssertEqual(preferences.stateSerialization, safe)
+            XCTAssertNotNil(try storage.fetchPayload(id: local.id))
+            XCTAssertNil(try storage.fetchPayload(id: incoming.id))
+            XCTAssertEqual(try storage.fetchPendingChanges(), [.save(local.id)])
+        }
+        coreData.saveError = nil
+        gated.fetchEvents = [.fetchedRecords([incoming]), .fetchedDeletions([local.id]), .stateUpdated(candidate)]
+        await sync.syncNow()
+        XCTAssertEqual(gated.startCursors, [safe, safe, safe])
+        XCTAssertEqual(preferences.stateSerialization, candidate)
+        XCTAssertNil(try storage.fetchPayload(id: local.id))
+        XCTAssertNotNil(try storage.fetchPayload(id: incoming.id))
+        XCTAssertTrue(try storage.fetchPendingChanges().isEmpty)
+    }
+
+    func testInitialLocalFetchFailurePreventsEngineStartAndInitialCompletion() async {
+        let gated = GatedMemoCloudSyncTransport()
+        let failingStorage = FailingInitialMemoSyncStorage(wrapping: storage)
+        let sync = makeService(transport: gated, storage: failingStorage)
+        await sync.reconcileNow()
+        XCTAssertEqual(sync.syncState, .error(.syncError))
+        XCTAssertTrue(gated.startCursors.isEmpty)
+        XCTAssertFalse(preferences.hasCompletedInitialSync)
+        failingStorage.failFetchAll = false
+        await sync.syncNow()
+        XCTAssertTrue(preferences.hasCompletedInitialSync)
+    }
+
+    func testInitialSnapshotProtectsOnlyUnchangedVersions() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let snapshots = RecordingSyncSnapshotStore()
+        let sync = makeService(transport: gated, snapshotStore: snapshots)
+        let localV1 = testPayload(title: "V1")
+        let untouched = testPayload(title: "Unchanged")
+        try storage.upsertRemotePayload(localV1)
+        try storage.upsertRemotePayload(untouched)
+        let gate = SyncTestGate()
+        gated.fetchGate = gate
+        var localV2 = localV1
+        localV2.title = "V2"
+        localV2.updatedAt += 10
+        var remoteV3 = localV2
+        remoteV3.title = "V3"
+        remoteV3.updatedAt += 10
+        gated.fetchEvents = [.fetchedDeletions([untouched.id]), .fetchedRecords([remoteV3])]
+        let cycle = Task { await sync.reconcileNow() }
+        await gate.waitForEntry()
+        XCTAssertEqual(snapshots.captures.map(\.reason), [.beforeInitialSync])
+        try storage.upsertRemotePayload(localV2)
+        gate.release()
+        await cycle.value
+
+        XCTAssertEqual(snapshots.captures.map(\.reason), [.beforeInitialSync, .beforeRemoteChange])
+        XCTAssertTrue(snapshots.captures[1].memos.contains(localV2.memo))
+        XCTAssertEqual(try storage.fetchPayload(id: localV2.id)?.title, "V3")
+    }
+
+    func testMissingOrThrowingRecoverySnapshotDefersOverwriteAndDeletion() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let snapshots = RecordingSyncSnapshotStore()
+        let sync = makeService(transport: gated, snapshotStore: snapshots)
+        preferences.hasCompletedInitialSync = true
+        let safe = Data([1])
+        preferences.stateSerialization = safe
+        let local = testPayload(title: "Protected")
+        try storage.upsertRemotePayload(local)
+        var replacement = local
+        replacement.title = "Overwrite"
+        replacement.updatedAt += 100
+
+        snapshots.saveBehavior = .returnNil
+        gated.fetchEvents = [.fetchedRecords([replacement]), .stateUpdated(Data([2]))]
+        await sync.reconcileNow()
+        XCTAssertEqual(sync.syncState, .error(.syncError))
+        XCTAssertEqual(try storage.fetchPayload(id: local.id), local)
+        XCTAssertEqual(preferences.stateSerialization, safe)
+
+        snapshots.saveBehavior = .throwError
+        gated.fetchEvents = [.fetchedDeletions([local.id]), .stateUpdated(Data([3]))]
+        await sync.syncNow()
+        XCTAssertEqual(sync.syncState, .error(.syncError))
+        XCTAssertEqual(try storage.fetchPayload(id: local.id), local)
+        XCTAssertEqual(preferences.stateSerialization, safe)
+
+        snapshots.saveBehavior = .save
+        await sync.syncNow()
+        XCTAssertNil(try storage.fetchPayload(id: local.id))
+        XCTAssertEqual(preferences.stateSerialization, Data([3]))
+        XCTAssertEqual(snapshots.captures.last?.memos, [local.memo])
+    }
+
+    private func makeService(
+        transport: GatedMemoCloudSyncTransport,
+        storage: (any MemoSyncStorage)? = nil,
+        snapshotStore: (any MemoRecoverySnapshotStoring)? = nil
+    ) -> MemoCloudSyncService {
+        purchases.setEntitlement(.adFree)
+        return MemoCloudSyncService(
+            purchases: purchases,
+            storage: storage ?? self.storage,
+            transport: transport,
+            preferences: preferences,
+            snapshotStore: snapshotStore,
+            startsAutomatically: false
+        )
+    }
+
+    private func testPayload(title: String) -> SyncedMemoPayload {
+        let date = Date(timeIntervalSince1970: 1_700_250_000)
+        return .init(id: UUID(), characterName: "Jin", title: title, body: title, isPinned: false,
+                     updatedAt: date, pinUpdatedAt: date, cloudSystemFields: Data([42]))
+    }
+
+    private func descendants(of view: UIView) -> [UIView] {
+        view.subviews + view.subviews.flatMap(descendants(of:))
+    }
+
 }
 
 @MainActor
@@ -691,6 +1200,7 @@ private final class FakeMemoCloudSyncTransport: MemoCloudSyncTransport {
                 deletedRecordIDs.remove(id)
                 saved.append(payload)
             case .delete(let id):
+                guard delegate?.pendingRecordChanges(for: self)?.contains(.delete(id)) == true else { continue }
                 cloudRecords.removeValue(forKey: id)
                 deletedRecordIDs.insert(id)
                 deleted.append(id)
@@ -735,4 +1245,158 @@ private final class SyncTestCharacters: CharacterSelectable {
     func resetFilter() {}
     func loadImage(for character: Character) {}
     func image(for key: String) -> UIImage? { nil }
+}
+
+@MainActor
+private final class SyncTestGate {
+    private var blocked: CheckedContinuation<Void, Never>?
+    private var observer: CheckedContinuation<Void, Never>?
+
+    func enter() async {
+        await withCheckedContinuation { continuation in
+            blocked = continuation
+            observer?.resume()
+            observer = nil
+        }
+    }
+
+    func waitForEntry() async {
+        guard blocked == nil else { return }
+        await withCheckedContinuation { observer = $0 }
+    }
+
+    func release() {
+        blocked?.resume()
+        blocked = nil
+    }
+}
+
+@MainActor
+private final class GatedMemoCloudSyncTransport: MemoCloudSyncTransport {
+    weak var delegate: (any MemoCloudSyncTransportDelegate)?
+    var accountGate: SyncTestGate?
+    var startGate: SyncTestGate?
+    var fetchGate: SyncTestGate?
+    var sendGate: SyncTestGate?
+    var fetchEvents: [MemoCloudTransportEvent] = []
+    var sendEvents: [MemoCloudTransportEvent] = []
+    var acknowledgedSaveID: UUID?
+    var acknowledgedSystemFields: Data?
+    private(set) var uploadedPayload: SyncedMemoPayload?
+    private(set) var startCursors: [Data?] = []
+    private(set) var fetchCount = 0
+    private(set) var sendCount = 0
+    private(set) var stopCount = 0
+    private(set) var zoneRecreates = 0
+    private(set) var scheduled: [MemoCloudRecordChange] = []
+
+    func accountStatus() async -> MemoCloudAccountStatus {
+        await accountGate?.enter()
+        return .available
+    }
+
+    func start(stateSerialization: Data?) async {
+        startCursors.append(stateSerialization)
+        await startGate?.enter()
+    }
+
+    func stop() async { stopCount += 1 }
+    func recreateZone() { zoneRecreates += 1 }
+
+    func schedulePendingChanges(_ changes: [MemoCloudRecordChange]) async {
+        scheduled.append(contentsOf: changes)
+    }
+
+    func fetchChanges() async throws {
+        fetchCount += 1
+        await deliver(.fetchStarted)
+        await fetchGate?.enter()
+        for event in fetchEvents { await deliver(event) }
+        await deliver(.fetchFinished)
+    }
+
+    func sendChanges() async throws {
+        sendCount += 1
+        await deliver(.sendStarted)
+        await sendGate?.enter()
+        if let id = acknowledgedSaveID, scheduled.contains(.save(id)),
+           var payload = delegate?.transport(self, payloadForSaving: id) {
+            uploadedPayload = payload
+            payload.cloudSystemFields = acknowledgedSystemFields
+            await deliver(.savedRecords([payload]))
+        }
+        for event in sendEvents { await deliver(event) }
+    }
+
+    func deliver(_ event: MemoCloudTransportEvent) async {
+        await delegate?.transport(self, didReceive: event)
+    }
+}
+
+private final class RecordingSyncSnapshotStore: MemoRecoverySnapshotStoring {
+    enum SaveBehavior { case save, returnNil, throwError }
+
+    var saveBehavior = SaveBehavior.save
+    private(set) var captures: [(reason: MemoRecoverySnapshotReason, memos: [Memo])] = []
+
+    func saveSnapshot(memos: [Memo], reason: MemoRecoverySnapshotReason, createdAt: Date?) throws -> MemoRecoverySnapshotSummary? {
+        switch saveBehavior {
+        case .save:
+            captures.append((reason, memos))
+            return .init(id: UUID(), createdAt: createdAt ?? Date(), reason: reason, memoCount: memos.count, fileName: "test")
+        case .returnNil:
+            return nil
+        case .throwError:
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+    }
+
+    func listSnapshots() throws -> [MemoRecoverySnapshotSummary] { [] }
+    func loadMemos(for snapshotID: UUID) throws -> [Memo] { [] }
+    func prune(now: Date) throws {}
+}
+
+@MainActor
+private final class FailingInitialMemoSyncStorage: MemoSyncStorage {
+    let wrapped: CoreDataMemoSyncStorage
+    var failFetchAll = true
+
+    init(wrapping storage: CoreDataMemoSyncStorage) { wrapped = storage }
+
+    func fetchAllPayloads() throws -> [SyncedMemoPayload] {
+        if failFetchAll { throw CocoaError(.fileReadUnknown) }
+        return try wrapped.fetchAllPayloads()
+    }
+
+    func fetchPayload(id: UUID) throws -> SyncedMemoPayload? { try wrapped.fetchPayload(id: id) }
+    func upsertRemotePayload(_ payload: SyncedMemoPayload) throws { try wrapped.upsertRemotePayload(payload) }
+    func deleteLocalMemo(id: UUID) throws -> Bool { try wrapped.deleteLocalMemo(id: id) }
+    func updateCloudSystemFields(_ data: Data?, for id: UUID) throws { try wrapped.updateCloudSystemFields(data, for: id) }
+    func clearAllCloudSystemFields() throws { try wrapped.clearAllCloudSystemFields() }
+    func fetchPendingChanges() throws -> [MemoCloudRecordChange] { try wrapped.fetchPendingChanges() }
+    func hasPendingChange(_ change: MemoCloudRecordChange) throws -> Bool { try wrapped.hasPendingChange(change) }
+    func upsertPendingChanges(_ changes: [MemoCloudRecordChange]) throws { try wrapped.upsertPendingChanges(changes) }
+    func removePendingChanges(ids: [UUID], matching operation: MemoCloudPendingOperation?) throws {
+        try wrapped.removePendingChanges(ids: ids, matching: operation)
+    }
+    func clearAllPendingChanges() throws { try wrapped.clearAllPendingChanges() }
+}
+
+@MainActor
+private final class RecordingCloudKitDelegate: MemoCloudSyncTransportDelegate {
+    private(set) var received: [MemoCloudTransportEvent] = []
+    private(set) var payloadRequestCount = 0
+
+    func pendingRecordChanges(for transport: any MemoCloudSyncTransport) -> Set<MemoCloudRecordChange>? {
+        []
+    }
+
+    func transport(_ transport: any MemoCloudSyncTransport, payloadForSaving id: UUID) -> SyncedMemoPayload? {
+        payloadRequestCount += 1
+        return nil
+    }
+
+    func transport(_ transport: any MemoCloudSyncTransport, didReceive event: MemoCloudTransportEvent) async {
+        received.append(event)
+    }
 }

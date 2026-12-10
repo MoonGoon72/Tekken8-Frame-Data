@@ -26,6 +26,7 @@ struct MemoRecoverySnapshotSummary: Codable, Equatable, Identifiable, Sendable {
 }
 
 protocol MemoRecoverySnapshotStoring: AnyObject {
+    var enforcesSnapshotBeforeMutation: Bool { get }
     @discardableResult
     func saveSnapshot(memos: [Memo], reason: MemoRecoverySnapshotReason, createdAt: Date?) throws -> MemoRecoverySnapshotSummary?
     func listSnapshots() throws -> [MemoRecoverySnapshotSummary]
@@ -34,6 +35,8 @@ protocol MemoRecoverySnapshotStoring: AnyObject {
 }
 
 extension MemoRecoverySnapshotStoring {
+    var enforcesSnapshotBeforeMutation: Bool { true }
+
     @discardableResult
     func saveSnapshot(memos: [Memo], reason: MemoRecoverySnapshotReason) throws -> MemoRecoverySnapshotSummary? {
         try saveSnapshot(memos: memos, reason: reason, createdAt: nil)
@@ -45,6 +48,8 @@ extension MemoRecoverySnapshotStoring {
 }
 
 final class NoOpMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
+    let enforcesSnapshotBeforeMutation = false
+
     @discardableResult
     func saveSnapshot(memos: [Memo], reason: MemoRecoverySnapshotReason, createdAt: Date?) throws -> MemoRecoverySnapshotSummary? {
         nil
@@ -96,6 +101,7 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
         createdAt: Date?
     ) throws -> MemoRecoverySnapshotSummary? {
         guard !memos.isEmpty else { return nil }
+        var entries = try loadRawIndex()
         try ensureDirectoryExists()
 
         let effectiveCreatedAt = createdAt ?? now()
@@ -105,7 +111,6 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
         let data = try codec.encode(memos: memos, exportedAt: effectiveCreatedAt)
         try data.write(to: fileURL, options: .atomic)
 
-        var entries = loadRawIndex()
         let summary = MemoRecoverySnapshotSummary(
             id: id,
             createdAt: effectiveCreatedAt,
@@ -122,12 +127,12 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
 
     func listSnapshots() throws -> [MemoRecoverySnapshotSummary] {
         guard fileManager.fileExists(atPath: indexURL.path) else { return [] }
-        let entries = loadRawIndex()
+        let entries = try loadRawIndex()
         return try applyRetention(to: entries, now: now())
     }
 
     func loadMemos(for snapshotID: UUID) throws -> [Memo] {
-        let entries = loadRawIndex()
+        let entries = try loadRawIndex()
         guard let summary = entries.first(where: { $0.id == snapshotID }) else {
             throw CocoaError(.fileReadNoSuchFile)
         }
@@ -138,7 +143,7 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
 
     func prune(now: Date) throws {
         guard fileManager.fileExists(atPath: directoryURL.path) else { return }
-        let entries = loadRawIndex()
+        let entries = try loadRawIndex()
         _ = try applyRetention(to: entries, now: now)
     }
 
@@ -158,9 +163,10 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
         try? mutableURL.setResourceValues(resourceValues)
     }
 
-    private func loadRawIndex() -> [MemoRecoverySnapshotSummary] {
-        guard let data = try? Data(contentsOf: indexURL) else { return [] }
-        return (try? makeIndexDecoder().decode([MemoRecoverySnapshotSummary].self, from: data)) ?? []
+    private func loadRawIndex() throws -> [MemoRecoverySnapshotSummary] {
+        guard fileManager.fileExists(atPath: indexURL.path) else { return [] }
+        let data = try Data(contentsOf: indexURL)
+        return try makeIndexDecoder().decode([MemoRecoverySnapshotSummary].self, from: data)
     }
 
     private func applyRetention(
@@ -183,6 +189,9 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
         let retained = Array(valid.prefix(Self.maxSnapshotCount))
         let retainedFileNames = Set(retained.map(\.fileName))
 
+        let indexData = try makeIndexEncoder().encode(retained)
+        try indexData.write(to: indexURL, options: .atomic)
+
         if let files = try? fileManager.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: nil) {
             for file in files where file.pathExtension == MemoBackupDocument.fileExtension {
                 if !retainedFileNames.contains(file.lastPathComponent) {
@@ -191,8 +200,6 @@ final class FileMemoRecoverySnapshotStore: MemoRecoverySnapshotStoring {
             }
         }
 
-        let indexData = try makeIndexEncoder().encode(retained)
-        try indexData.write(to: indexURL, options: .atomic)
         return retained
     }
 

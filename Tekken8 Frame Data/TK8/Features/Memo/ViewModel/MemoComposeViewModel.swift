@@ -8,6 +8,7 @@ final class MemoComposeViewModel {
         case skipped
         case persisted
         case failed
+        case deletedRemotely
     }
 
     enum RemoteSyncUpdate: Equatable {
@@ -20,6 +21,8 @@ final class MemoComposeViewModel {
     private let analytics: AnalyticsClient
     private let draftStore: MemoDraftStore
     private var draftID: UUID
+    private var editBaseline: Memo?
+    private var latestRemoteMemo: Memo?
     private var wasDeletedRemotelyWhileEditing = false
     let restoredDraft: MemoDraft?
     private(set) var memo: Memo?
@@ -41,19 +44,22 @@ final class MemoComposeViewModel {
         draftID = draft?.id ?? memo?.id ?? UUID()
         restoredDraft = draft
         self.memo = memo
+        editBaseline = memo
         isEditing = memo == nil || draft != nil
         characterName = draft?.characterName ?? memo?.characterName ?? "common"
         isPinned = draft?.isPinned ?? memo?.isPinned ?? false
     }
 
     func beginEditing() {
+        editBaseline = memo
+        latestRemoteMemo = nil
         isEditing = true
         analytics.log(.memoComposeStarted(mode: memo == nil ? .create : .edit))
     }
 
     func finishEditing(title: String, body: String) -> SaveResult {
         let result = persist(title: title, body: body, isLeavingEditor: false)
-        if result == .persisted || result == .skipped {
+        if result == .persisted || result == .skipped || result == .deletedRemotely {
             isEditing = false
         }
         return result
@@ -75,14 +81,14 @@ final class MemoComposeViewModel {
     @discardableResult
     func applyRemoteRefresh(memos: [Memo]) -> RemoteSyncUpdate {
         guard let current = memo else { return .ignored }
+        let latest = memos.first(where: { $0.id == current.id })
         if isEditing {
-            if !memos.contains(where: { $0.id == current.id }) {
-                wasDeletedRemotelyWhileEditing = true
-            }
+            latestRemoteMemo = latest
+            wasDeletedRemotelyWhileEditing = latest == nil
             return .ignored
         }
 
-        if let latest = memos.first(where: { $0.id == current.id }) {
+        if let latest {
             guard latest != current else { return .ignored }
             memo = latest
             characterName = latest.characterName
@@ -105,13 +111,14 @@ final class MemoComposeViewModel {
         let mode: TK8AnalyticsMemoMode = memo == nil ? .create : .edit
         // Reuse the original stored string when only metadata changes.
         let storedBody: String
-        if let memo, memo.title.utf8.elementsEqual(title.utf8), memo.rawBody.utf8.elementsEqual(body.utf8) {
-            storedBody = memo.body
+        let baseline = isEditing ? editBaseline : memo
+        if let baseline, baseline.title.utf8.elementsEqual(title.utf8), baseline.rawBody.utf8.elementsEqual(body.utf8) {
+            storedBody = baseline.body
         } else {
             storedBody = title + "\n" + body
         }
         switch memoSaveDecision(
-            memo: memo,
+            memo: baseline,
             selectedCharacterName: characterName,
             title: title,
             body: storedBody,
@@ -125,6 +132,13 @@ final class MemoComposeViewModel {
         case .unchanged:
             clearRestoredDraft()
             analytics.log(.memoSaveSkipped(mode: mode, reason: .noChanges))
+            if wasDeletedRemotelyWhileEditing {
+                wasDeletedRemotelyWhileEditing = false
+                return .deletedRemotely
+            }
+            if let latestRemoteMemo {
+                adopt(latestRemoteMemo)
+            }
             return .skipped
         case .create, .update:
             var didPersist = false
@@ -133,7 +147,7 @@ final class MemoComposeViewModel {
                     draftStore.remove(id: draftID)
                 }
                 wasDeletedRemotelyWhileEditing = false
-                memo = persistedMemo
+                adopt(persistedMemo)
                 draftID = persistedMemo.id
                 didPersist = true
                 analytics.log(.memoSaveSucceeded(mode: mode))
@@ -145,6 +159,24 @@ final class MemoComposeViewModel {
                     updated.title = title
                     updated.body = storedBody
                     updated.isPinned = isPinned
+                    if let baseline, let latest = latestRemoteMemo {
+                        updated = latest
+                        if characterName != baseline.characterName { updated.characterName = characterName }
+                        if isPinned != baseline.isPinned { updated.isPinned = isPinned }
+                        let changedTitle = !baseline.title.utf8.elementsEqual(title.utf8)
+                        let changedBody = !baseline.rawBody.utf8.elementsEqual(body.utf8)
+                        if changedTitle { updated.title = title }
+                        if changedTitle || changedBody {
+                            updated.body = updated.title + "\n" + (changedBody ? body : latest.rawBody)
+                        }
+                        if updated.characterName == latest.characterName, updated.isPinned == latest.isPinned,
+                           latest.hasSameContent(title: updated.title, body: updated.body) {
+                            clearRestoredDraft()
+                            adopt(latest)
+                            analytics.log(.memoSaveSkipped(mode: mode, reason: .noChanges))
+                            return .skipped
+                        }
+                    }
                     let saved = try memoViewModel.update(memo: updated, onPersisted: recordPersistence)
                     if saved == nil, wasDeletedRemotelyWhileEditing {
                         try memoViewModel.create(
@@ -190,6 +222,14 @@ final class MemoComposeViewModel {
         } catch where didDelete {
             // The write completed before the list refresh failed.
         }
+    }
+
+    private func adopt(_ memo: Memo) {
+        self.memo = memo
+        editBaseline = memo
+        latestRemoteMemo = nil
+        characterName = memo.characterName
+        isPinned = memo.isPinned
     }
 
     private func clearRestoredDraft() {

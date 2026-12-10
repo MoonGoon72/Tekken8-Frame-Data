@@ -33,21 +33,10 @@ enum MemoCloudSyncMerge {
             cloudSystemFields: remote.cloudSystemFields ?? local.cloudSystemFields
         )
 
-        let didChangeLocal =
-            merged.characterName != local.characterName ||
-            merged.title != local.title ||
-            merged.body != local.body ||
-            merged.isPinned != local.isPinned ||
-            merged.updatedAt != local.updatedAt ||
-            merged.pinUpdatedAt != local.pinUpdatedAt
-
-        let shouldPushToCloud =
-            merged.characterName != remote.characterName ||
-            merged.title != remote.title ||
-            merged.body != remote.body ||
-            merged.isPinned != remote.isPinned ||
-            merged.updatedAt != remote.updatedAt ||
-            merged.pinUpdatedAt != (remote.pinUpdatedAt ?? remote.updatedAt)
+        let didChangeLocal = !merged.hasSameRevision(as: local)
+        var normalizedRemote = remote
+        normalizedRemote.pinUpdatedAt = remotePinDate
+        let shouldPushToCloud = !merged.hasSameRevision(as: normalizedRemote)
 
         return MemoCloudMergeOutcome(
             merged: merged,

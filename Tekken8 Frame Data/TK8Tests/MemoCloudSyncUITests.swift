@@ -223,6 +223,23 @@ final class MemoCloudSyncUITests: XCTestCase {
         XCTAssertEqual(openedUpgradeCount, 0)
     }
 
+    func testPurchasedSummarySaysSyncIsAvailable() {
+        let purchases = UITestPurchases()
+        purchases.setEntitlement(.adFree)
+        let controller = PurchaseNoticeViewController(
+            viewModel: SettingsPurchaseViewModel(purchases: purchases),
+            contact: { _ in }
+        )
+        controller.loadViewIfNeeded()
+
+        func labels(in view: UIView) -> [UILabel] {
+            view.subviews.compactMap { $0 as? UILabel } + view.subviews.flatMap(labels(in:))
+        }
+        XCTAssertTrue(labels(in: controller.view).contains {
+            $0.text == "Ad removal is active, and iCloud memo sync is available.".localized()
+        })
+    }
+
     func testProUserMemoMenuProvidesSyncNowAndSettingsEntry() throws {
         purchases.setEntitlement(.adFree)
         syncService.setState(.idle(lastSyncedAt: Date()))

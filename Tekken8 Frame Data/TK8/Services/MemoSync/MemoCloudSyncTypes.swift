@@ -26,6 +26,15 @@ struct SyncedMemoPayload: Equatable, Sendable {
             updatedAt: updatedAt
         )
     }
+
+    func hasSameRevision(as other: Self) -> Bool {
+        id == other.id
+            && updatedAt == other.updatedAt
+            && pinUpdatedAt == other.pinUpdatedAt
+            && isPinned == other.isPinned
+            && characterName.utf8.elementsEqual(other.characterName.utf8)
+            && memo.hasSameContent(title: other.title, body: other.body)
+    }
 }
 
 enum MemoLocalChange: Equatable, Sendable {
@@ -68,25 +77,67 @@ enum MemoCloudSyncState: Equatable, Sendable {
     case error(MemoCloudSyncFailureCode)
 }
 
-enum MemoCloudRecordChange: Equatable, Sendable {
+enum MemoCloudPendingOperation: String, Sendable {
+    case save
+    case delete
+}
+
+enum MemoCloudRecordChange: Hashable, Sendable {
     case save(UUID)
     case delete(UUID)
+
+    var id: UUID {
+        switch self {
+        case .save(let id), .delete(let id): return id
+        }
+    }
+
+    var operation: MemoCloudPendingOperation {
+        switch self {
+        case .save: return .save
+        case .delete: return .delete
+        }
+    }
+}
+
+enum MemoCloudRecordSaveFailureKind: Equatable, Sendable {
+    case zoneNotFound
+    case serverRecordChanged
+    case userDeletedZone
+    case other
 }
 
 struct MemoCloudRecordSaveFailure: Equatable, Sendable {
     let id: UUID
     let serverRecord: SyncedMemoPayload?
     let failureCode: MemoCloudSyncFailureCode
+    var kind: MemoCloudRecordSaveFailureKind = .other
+}
+
+enum MemoCloudZoneDeletion: Equatable, Sendable {
+    case purged
+    case deleted
+    case encryptedDataReset
+}
+
+struct MemoCloudRecordDeleteFailure: Equatable, Sendable {
+    let id: UUID
+    let failureCode: MemoCloudSyncFailureCode
 }
 
 enum MemoCloudTransportEvent: Equatable, Sendable {
+    case fetchStarted
+    case fetchFinished
+    case sendStarted
     case stateUpdated(Data)
     case accountChanged(MemoCloudAccountChangeReason)
+    case zoneDeleted(MemoCloudZoneDeletion)
     case fetchedRecords([SyncedMemoPayload])
     case fetchedDeletions([UUID])
     case savedRecords([SyncedMemoPayload])
     case deletedRecords([UUID])
     case failedRecordSaves([MemoCloudRecordSaveFailure])
+    case failedRecordDeletes([MemoCloudRecordDeleteFailure])
     case syncCompleted(Date)
     case syncFailed(MemoCloudSyncFailureCode)
 }

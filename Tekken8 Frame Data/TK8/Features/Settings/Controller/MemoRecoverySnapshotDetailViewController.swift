@@ -6,6 +6,8 @@ final class MemoRecoverySnapshotDetailViewController: UIViewController {
     private static let cellIdentifier = "MemoRecoverySnapshotDetailCell"
 
     private let viewModel: MemoRecoverySnapshotDetailViewModel
+    private weak var activeConfirmationAlert: UIAlertController?
+    private var pendingRestoreResult: MemoRecoveryRestoreResult?
     private var subscriptions = Set<AnyCancellable>()
 
     let tableView: UITableView = {
@@ -50,6 +52,11 @@ final class MemoRecoverySnapshotDetailViewController: UIViewController {
         tableView.reloadData()
     }
 
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        presentPendingRestoreResult()
+    }
+
     private func bindViewModel() {
         viewModel.$memos
             .sink { [weak self] _ in
@@ -84,6 +91,7 @@ final class MemoRecoverySnapshotDetailViewController: UIViewController {
             guard let self else { return }
             Task { await self.performRestoreAll() }
         })
+        activeConfirmationAlert = alert
         present(alert, animated: true)
     }
 
@@ -113,6 +121,7 @@ final class MemoRecoverySnapshotDetailViewController: UIViewController {
             guard let self else { return }
             Task { await self.performRestoreSingle(memo) }
         })
+        activeConfirmationAlert = alert
         present(alert, animated: true)
     }
 
@@ -126,8 +135,32 @@ final class MemoRecoverySnapshotDetailViewController: UIViewController {
         presentRestoreResult(result)
     }
 
-    private func presentRestoreResult(_ result: MemoRecoveryRestoreResult) {
-        guard presentedViewController == nil else { return }
+    func presentRestoreResult(_ result: MemoRecoveryRestoreResult) {
+        pendingRestoreResult = result
+        presentPendingRestoreResult()
+    }
+
+    private func presentPendingRestoreResult() {
+        guard let result = pendingRestoreResult else { return }
+        if let presented = presentedViewController {
+            if let transition = presented.transitionCoordinator,
+               transition.animate(alongsideTransition: nil, completion: { [weak self] _ in
+                   DispatchQueue.main.async { self?.presentPendingRestoreResult() }
+               }) {
+                return
+            }
+            if presented.isBeingDismissed {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                    self?.presentPendingRestoreResult()
+                }
+            } else if presented === activeConfirmationAlert {
+                presented.dismiss(animated: true) { [weak self] in
+                    self?.presentPendingRestoreResult()
+                }
+            }
+            return
+        }
+        pendingRestoreResult = nil
         switch result {
         case .restored(let count):
             let message = count == 1

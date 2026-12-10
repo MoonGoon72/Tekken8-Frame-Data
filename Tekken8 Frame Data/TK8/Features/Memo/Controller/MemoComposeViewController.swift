@@ -103,9 +103,16 @@ final class MemoComposeViewController: BaseViewController {
             showSaveError()
         } else if result == .empty {
             showAlert(title: "Enter a memo title or body".localized())
+        } else if result == .deletedRemotely {
+            view.endEditing(true)
+            hasHandledDismissSave = true
+            if navigationController?.topViewController === self {
+                navigationController?.popViewController(animated: true)
+            }
         } else {
             view.endEditing(true)
             memoComposeView.configure(memo: composeViewModel.memo)
+            updateCharacter()
             updateMode()
         }
     }
@@ -135,7 +142,7 @@ final class MemoComposeViewController: BaseViewController {
         case .updatedReadingView:
             memoComposeView.configure(memo: composeViewModel.memo)
             updateCharacter()
-            composeRightBarButtons()
+            updateMode()
         case .deletedWhileReading:
             hasHandledDismissSave = true
             if navigationController?.topViewController === self {

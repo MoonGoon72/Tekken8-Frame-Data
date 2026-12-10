@@ -1,8 +1,14 @@
 import Foundation
 
+enum MemoCloudMetadataReset: String {
+    case purge
+    case accountSwitch
+}
+
 @MainActor
 protocol MemoCloudSyncPreferenceStore: AnyObject {
     var isSyncEnabled: Bool { get set }
+    var pendingMetadataReset: MemoCloudMetadataReset? { get set }
     var stateSerialization: Data? { get set }
     var lastSyncedAt: Date? { get set }
     var hasCompletedInitialSync: Bool { get set }
@@ -21,6 +27,14 @@ final class UserDefaultsMemoCloudSyncPreferenceStore: MemoCloudSyncPreferenceSto
     var isSyncEnabled: Bool {
         get { (try? manager.fetch(Bool.self, forKey: Key.syncEnabled)) ?? true }
         set { try? manager.update(newValue, forKey: Key.syncEnabled) }
+    }
+
+    var pendingMetadataReset: MemoCloudMetadataReset? {
+        get {
+            (try? manager.fetch(OptionalBox<String>.self, forKey: Key.pendingMetadataReset))?
+                .value.flatMap(MemoCloudMetadataReset.init(rawValue:))
+        }
+        set { try? manager.update(OptionalBox(value: newValue?.rawValue), forKey: Key.pendingMetadataReset) }
     }
 
     var stateSerialization: Data? {
@@ -66,6 +80,7 @@ final class UserDefaultsMemoCloudSyncPreferenceStore: MemoCloudSyncPreferenceSto
 
     private enum Key {
         static let syncEnabled = "memo_icloud_sync_enabled"
+        static let pendingMetadataReset = "memo_icloud_pending_metadata_reset"
         static let stateSerialization = "memo_icloud_sync_state"
         static let lastSyncedAt = "memo_icloud_last_synced_at"
         static let hasCompletedInitialSync = "memo_icloud_has_completed_initial_sync"

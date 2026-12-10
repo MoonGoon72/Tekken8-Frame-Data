@@ -192,7 +192,7 @@ final class PurchaseNoticeViewController: UIViewController {
         let displayPrice = viewModel.displayPrice
         let purchased = state.entitlement == .adFree
         headline.text = (purchased ? "TK8 Pro is active" : "Upgrade to TK8 Pro").localized()
-        summary.text = (purchased ? "Ad removal and iCloud memo sync are enabled." : "Enjoy an ad-free experience and keep your memos synced across devices.").localized()
+        summary.text = (purchased ? "Ad removal is active, and iCloud memo sync is available." : "Enjoy an ad-free experience and keep your memos synced across devices.").localized()
         icon.image = UIImage(systemName: purchased ? "checkmark.circle.fill" : "sparkles")
         icon.tintColor = purchased ? .systemGreen : .tkRed
         paymentNote.isHidden = purchased

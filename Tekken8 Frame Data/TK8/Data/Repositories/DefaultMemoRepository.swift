@@ -26,6 +26,7 @@ extension MemoRepository {
 
 final class DefaultMemoRepository: MemoRepository {
     private let coreDataManager: CoreDataManageable
+    private var outbox: MemoSyncOutbox { MemoSyncOutbox(coreDataManager: coreDataManager) }
     private let onLocalChange: ((MemoLocalChange) -> Void)?
 
     init(
@@ -41,7 +42,8 @@ final class DefaultMemoRepository: MemoRepository {
         let context = coreDataManager.context
         let entity = MemoEntity(context: context)
         let now = Date()
-        entity.id = UUID()
+        let id = UUID()
+        entity.id = id
         entity.characterNameEN = character
         entity.title = title
         entity.body = body
@@ -49,7 +51,7 @@ final class DefaultMemoRepository: MemoRepository {
         entity.updatedAt = now
         entity.pinUpdatedAt = now
         do {
-            try coreDataManager.saveContext()
+            try outbox.save([.save(id)])
         } catch {
             context.delete(entity)
             throw error
@@ -90,7 +92,7 @@ final class DefaultMemoRepository: MemoRepository {
                     insertedCount += 1
                 }
             }
-            try coreDataManager.saveContext()
+            try outbox.save(changedIDs.map(MemoCloudRecordChange.save))
         } catch {
             insertedEntities.forEach { context.delete($0) }
             updatedEntities.forEach { context.refresh($0, mergeChanges: false) }
@@ -130,7 +132,7 @@ final class DefaultMemoRepository: MemoRepository {
                     restoredEntities.append(entity)
                 }
             }
-            try coreDataManager.saveContext()
+            try outbox.save(restoredEntities.compactMap(\.id).map(MemoCloudRecordChange.save))
         } catch {
             insertedEntities.forEach { context.delete($0) }
             updatedEntities.forEach { context.refresh($0, mergeChanges: false) }
@@ -171,18 +173,21 @@ final class DefaultMemoRepository: MemoRepository {
             entity.pinUpdatedAt = Date()
         } else {
             let now = Date()
+            let previousUpdatedAt = entity.updatedAt
             let didChangePin = entity.isPinned != memo.isPinned
             entity.characterNameEN = memo.characterName
             entity.title = memo.title
             entity.body = memo.body
             entity.isPinned = memo.isPinned
             entity.updatedAt = now
-            if didChangePin || entity.pinUpdatedAt == nil {
+            if didChangePin {
                 entity.pinUpdatedAt = now
+            } else if entity.pinUpdatedAt == nil {
+                entity.pinUpdatedAt = previousUpdatedAt ?? now
             }
         }
         do {
-            try coreDataManager.saveContext()
+            try outbox.save([.save(memo.id)])
         } catch {
             coreDataManager.context.refresh(entity, mergeChanges: false)
             throw error
@@ -198,7 +203,7 @@ final class DefaultMemoRepository: MemoRepository {
         guard let willDeleteMemo = try coreDataManager.fetch(request).first else { return }
         coreDataManager.delete(willDeleteMemo)
         do {
-            try coreDataManager.saveContext()
+            try outbox.save([.delete(memo.id)])
         } catch {
             coreDataManager.context.refresh(willDeleteMemo, mergeChanges: false)
             throw error

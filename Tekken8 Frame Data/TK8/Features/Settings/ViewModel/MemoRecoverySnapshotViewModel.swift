@@ -124,11 +124,12 @@ final class MemoRecoverySnapshotDetailViewModel {
             let currentMemos = try memoRepository.fetchMemos()
             let timestamp = now()
             if !currentMemos.isEmpty {
-                try snapshotStore.saveSnapshot(
+                let saved = try snapshotStore.saveSnapshot(
                     memos: currentMemos,
                     reason: .beforeRestore,
                     createdAt: timestamp
                 )
+                guard saved != nil else { return .failed }
             }
             let restored = try memoRepository.restore(memos: targetMemos, restoredAt: timestamp)
             analytics.log(.memoSnapshotRestored(scope: scope))

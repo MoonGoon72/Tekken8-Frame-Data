@@ -33,8 +33,15 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
     private var isTransportRunning = false
     private var isObserving = false
     private var lastLoggedFailureCode: MemoCloudSyncFailureCode?
-    private var hasCapturedInitialSyncSnapshot = false
-    private var isPerformingInitialSyncWithSnapshot = false
+    private var activationGeneration: UInt64 = 0
+    private var stopTask: Task<Void, Never>?
+    private var cycleGeneration: UInt64?
+    private var initialSnapshotPayloadsByID: [UUID: SyncedMemoPayload]?
+    private var cycleFailure: MemoCloudSyncFailureCode?
+    private var needsCursorReplay = false
+    private var isFetching = false
+    private var isAwaitingFetchReturn = false
+    private var candidateCursor: Data?
 
     var isUserSyncEnabled: Bool {
         preferences.isSyncEnabled
@@ -70,9 +77,9 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
         purchases.statePublisher
             .map(\.entitlement)
             .removeDuplicates()
-            .sink { [weak self] entitlement in
+            .sink { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    await self?.reconcileActivation(entitlement: entitlement)
+                    await self?.reconcileNow()
                 }
             }
             .store(in: &subscriptions)
@@ -87,130 +94,165 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
     }
 
     func reconcileNow() async {
-        await reconcileActivation(entitlement: purchases.state.entitlement)
+        await reconcileActivation()
     }
 
     func setUserSyncEnabled(_ enabled: Bool) {
         guard preferences.isSyncEnabled != enabled else { return }
         preferences.isSyncEnabled = enabled
+        activationGeneration &+= 1
+        if !enabled {
+            deactivate(as: .disabled)
+            return
+        }
         Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.reconcileActivation(entitlement: self.purchases.state.entitlement)
+            await self?.reconcileNow()
         }
     }
 
     func setUserSyncEnabledAndWait(_ enabled: Bool) async {
         preferences.isSyncEnabled = enabled
-        await reconcileActivation(entitlement: purchases.state.entitlement)
+        await reconcileNow()
     }
 
     func handleLocalChange(_ change: MemoLocalChange) {
-        let isAuthorized = purchases.state.entitlement == .adFree && preferences.isSyncEnabled
+        guard canSend else { return }
+        let id: UUID
         switch change {
-        case .saved(let id), .updated(let id):
-            var deletes = preferences.pendingDeleteIDs
-            deletes.remove(id)
-            preferences.pendingDeleteIDs = deletes
-
-            guard isAuthorized else { return }
-            var saves = preferences.pendingSaveIDs
-            saves.insert(id)
-            preferences.pendingSaveIDs = saves
-
-            if isTransportRunning {
-                Task { @MainActor [weak self] in
-                    await self?.transport.schedulePendingChanges([.save(id)])
-                }
-            }
-
-        case .deleted(let id):
-            var saves = preferences.pendingSaveIDs
-            saves.remove(id)
-            preferences.pendingSaveIDs = saves
-
-            guard isAuthorized else { return }
-            var deletes = preferences.pendingDeleteIDs
-            deletes.insert(id)
-            preferences.pendingDeleteIDs = deletes
-
-            if isTransportRunning {
-                Task { @MainActor [weak self] in
-                    await self?.transport.schedulePendingChanges([.delete(id)])
-                }
+        case .saved(let value), .updated(let value), .deleted(let value): id = value
+        }
+        let generation = activationGeneration
+        Task { @MainActor [weak self] in
+            guard let self, isCurrent(generation), canSend else { return }
+            do {
+                let changes = try storage.fetchPendingChanges().filter { $0.id == id }
+                await transport.schedulePendingChanges(changes)
+            } catch {
+                recordFailure(.syncError)
             }
         }
     }
 
     func syncNow() async {
-        let entitlement = purchases.state.entitlement
-        guard preferences.isSyncEnabled, entitlement == .adFree else {
-            await reconcileActivation(entitlement: entitlement)
-            return
+        if !isAuthorized || !isTransportRunning || needsCursorReplay {
+            await reconcileNow()
+        } else {
+            await performSyncCycle(generation: activationGeneration)
         }
-        if !isTransportRunning {
-            await reconcileActivation(entitlement: entitlement)
-            return
-        }
-        await performSyncCycle()
     }
 
     func notifyMemosRestored(_ ids: [UUID]) async {
         guard !ids.isEmpty else { return }
-        for id in ids {
-            handleLocalChange(.updated(id))
-        }
         remoteChangesSubject.send(())
-        if preferences.isSyncEnabled && purchases.state.entitlement == .adFree {
+        if isAuthorized {
             await syncNow()
         }
     }
 
     // MARK: - MemoCloudSyncTransportDelegate
 
+    func pendingRecordChanges(for transport: any MemoCloudSyncTransport) -> Set<MemoCloudRecordChange>? {
+        guard canSend else { return nil }
+        do {
+            return Set(try storage.fetchPendingChanges())
+        } catch {
+            recordFailure(.syncError)
+            return nil
+        }
+    }
+
     func transport(_ transport: any MemoCloudSyncTransport, payloadForSaving id: UUID) -> SyncedMemoPayload? {
-        try? storage.fetchPayload(id: id)
+        guard canSend else { return nil }
+        do {
+            guard try storage.hasPendingChange(.save(id)) else { return nil }
+            return try storage.fetchPayload(id: id)
+        } catch {
+            recordFailure(.syncError)
+            return nil
+        }
     }
 
     func transport(_ transport: any MemoCloudSyncTransport, didReceive event: MemoCloudTransportEvent) async {
-        switch event {
-        case .stateUpdated(let data):
-            preferences.stateSerialization = data
-
-        case .accountChanged(let reason):
+        guard isAuthorized, isTransportRunning else { return }
+        if case .accountChanged(let reason) = event {
             await handleAccountChange(reason)
+            return
+        }
+        guard !needsCursorReplay else { return }
 
-        case .fetchedRecords(let remotePayloads):
-            await applyFetchedRecords(remotePayloads)
+        let generation = activationGeneration
+        do {
+            switch event {
+            case .fetchStarted:
+                if cycleGeneration == nil { cycleFailure = nil }
+                isFetching = true
+                candidateCursor = nil
 
-        case .fetchedDeletions(let ids):
-            applyFetchedDeletions(ids)
+            case .fetchFinished:
+                if !isAwaitingFetchReturn {
+                    commitFetchCursor()
+                    if canSend {
+                        await transport.schedulePendingChanges(try storage.fetchPendingChanges())
+                    }
+                }
 
-        case .savedRecords(let savedPayloads):
-            var pendingSaves = preferences.pendingSaveIDs
-            for payload in savedPayloads {
-                try? storage.updateCloudSystemFields(payload.cloudSystemFields, for: payload.id)
-                pendingSaves.remove(payload.id)
-            }
-            preferences.pendingSaveIDs = pendingSaves
+            case .sendStarted:
+                if cycleGeneration == nil, !isFetching { cycleFailure = nil }
 
-        case .deletedRecords(let ids):
-            var pendingDeletes = preferences.pendingDeleteIDs
-            ids.forEach { pendingDeletes.remove($0) }
-            preferences.pendingDeleteIDs = pendingDeletes
+            case .stateUpdated(let data):
+                if isFetching {
+                    candidateCursor = data
+                } else {
+                    preferences.stateSerialization = data
+                }
 
-        case .failedRecordSaves(let failures):
-            await handleFailedRecordSaves(failures)
+            case .accountChanged:
+                break
 
-        case .syncCompleted(let date):
-            preferences.lastSyncedAt = date
-            if isTransportRunning {
+            case .zoneDeleted(let reason):
+                if reason == .purged {
+                    pauseAfterPurge()
+                } else {
+                    try await rebuildZone(generation: generation)
+                }
+
+            case .fetchedRecords(let remotePayloads):
+                try await applyFetchedRecords(remotePayloads, generation: generation)
+
+            case .fetchedDeletions(let ids):
+                try applyFetchedDeletions(ids)
+
+            case .savedRecords(let savedPayloads):
+                for payload in savedPayloads {
+                    try storage.updateCloudSystemFields(payload.cloudSystemFields, for: payload.id)
+                    // An acknowledgement for an older edit must leave its newer
+                    // revision queued, even when both operations are saves.
+                    if let local = try storage.fetchPayload(id: payload.id),
+                       local.hasSameRevision(as: payload) {
+                        try storage.removePendingChanges(ids: [payload.id], matching: .save)
+                    }
+                }
+
+            case .deletedRecords(let ids):
+                try storage.removePendingChanges(ids: ids, matching: .delete)
+
+            case .failedRecordSaves(let failures):
+                try await handleFailedRecordSaves(failures, generation: generation)
+
+            case .failedRecordDeletes(let failures):
+                if let failure = failures.first { recordFailure(failure.failureCode) }
+
+            case .syncCompleted(let date):
+                guard cycleGeneration == nil, cycleFailure == nil else { return }
+                preferences.lastSyncedAt = date
                 updateSyncState(.idle(lastSyncedAt: date))
-            }
 
-        case .syncFailed(let code):
-            if isTransportRunning {
-                updateSyncState(.error(code))
+            case .syncFailed(let code):
+                recordFailure(code, replayCursor: isFetching)
             }
+        } catch {
+            guard isCurrent(generation), isTransportRunning else { return }
+            recordFailure(.syncError, replayCursor: true)
         }
     }
 
@@ -236,240 +278,325 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
         }
     }
 
-    private func reconcileActivation(entitlement: AdRemovalEntitlement) async {
-        guard preferences.isSyncEnabled else {
-            if isTransportRunning {
-                isTransportRunning = false
-                await transport.stop()
-            }
-            updateSyncState(.disabled)
+    private var isAuthorized: Bool {
+        preferences.isSyncEnabled && purchases.state.entitlement == .adFree
+    }
+
+    private var canSend: Bool {
+        isAuthorized && isTransportRunning && !isFetching && !needsCursorReplay
+    }
+
+    private func isCurrent(_ generation: UInt64) -> Bool {
+        generation == activationGeneration && isAuthorized
+    }
+
+    private func deactivate(as state: MemoCloudSyncState) {
+        activationGeneration &+= 1
+        cycleGeneration = nil
+        isAwaitingFetchReturn = false
+        isFetching = false
+        candidateCursor = nil
+        if isTransportRunning {
+            isTransportRunning = false
+            let transport = self.transport
+            stopTask = Task { await transport.stop() }
+        }
+        updateSyncState(state)
+    }
+
+    private func reconcileActivation() async {
+        guard isAuthorized else {
+            deactivate(as: preferences.isSyncEnabled ? .locked : .disabled)
+            await stopTask?.value
             return
         }
 
-        guard entitlement == .adFree else {
-            if isTransportRunning {
-                isTransportRunning = false
-                await transport.stop()
-            }
-            updateSyncState(.locked)
-            return
+        if isTransportRunning {
+            guard needsCursorReplay else { return }
+            deactivate(as: .syncing)
+        } else {
+            activationGeneration &+= 1
         }
 
-        if isTransportRunning { return }
+        let generation = activationGeneration
+        await stopTask?.value
+        guard isCurrent(generation) else { return }
+        stopTask = nil
 
         let accountStatus = await transport.accountStatus()
+        guard isCurrent(generation) else { return }
         guard accountStatus == .available else {
             updateSyncState(.accountUnavailable(accountStatus))
             return
         }
 
+        cycleFailure = nil
+        needsCursorReplay = false
+        isFetching = true
         updateSyncState(.syncing)
-        isTransportRunning = true
-        await transport.start(stateSerialization: preferences.stateSerialization)
-
-        var capturedInitialSnapshot = false
-        if !preferences.hasCompletedInitialSync {
-            if !hasCapturedInitialSyncSnapshot {
-                capturedInitialSnapshot = captureSnapshotIfNeeded(reason: .beforeInitialSync)
-                if capturedInitialSnapshot {
-                    hasCapturedInitialSyncSnapshot = true
-                }
+        do {
+            try finishMetadataReset()
+            try migrateLegacyOutbox()
+            if !preferences.hasCompletedInitialSync {
+                try enqueueUnsyncedLocalMemosForInitialMerge()
             }
-            enqueueUnsyncedLocalMemosForInitialMerge()
-        }
-        isPerformingInitialSyncWithSnapshot = capturedInitialSnapshot
-        defer { isPerformingInitialSyncWithSnapshot = false }
-        await performSyncCycle()
-    }
-
-    private func handleDidBecomeActive() async {
-        guard preferences.isSyncEnabled, purchases.state.entitlement == .adFree else { return }
-        if !isTransportRunning {
-            await reconcileActivation(entitlement: .adFree)
+        } catch {
+            isFetching = false
+            recordFailure(.syncError)
             return
         }
-        do {
-            try await transport.fetchChanges()
-            let now = Date()
-            preferences.lastSyncedAt = now
-            updateSyncState(.idle(lastSyncedAt: now))
-        } catch {
-            updateSyncState(.error(mapFailureCode(error)))
-        }
+
+        isTransportRunning = true
+        cycleGeneration = generation
+        await transport.start(stateSerialization: preferences.stateSerialization)
+        guard isCurrent(generation), isTransportRunning else { return }
+        cycleGeneration = nil
+        await performSyncCycle(generation: generation)
     }
 
-    private func enqueueUnsyncedLocalMemosForInitialMerge() {
-        guard let localMemos = try? storage.fetchAllPayloads() else { return }
+    func handleDidBecomeActive() async {
+        guard isAuthorized else { return }
+        await syncNow()
+    }
+
+    private func migrateLegacyOutbox() throws {
         let deletes = preferences.pendingDeleteIDs
-        var saves = preferences.pendingSaveIDs
-        for memo in localMemos where !deletes.contains(memo.id) {
-            saves.insert(memo.id)
+        let saves = preferences.pendingSaveIDs.subtracting(deletes)
+        guard !saves.isEmpty || !deletes.isEmpty else { return }
+
+        let existing = Set(try storage.fetchPendingChanges().map(\.id))
+        var migrated: [MemoCloudRecordChange] = []
+        for id in saves.union(deletes).subtracting(existing) {
+            // The local store can be newer than the legacy defaults.
+            if try storage.fetchPayload(id: id) != nil {
+                migrated.append(.save(id))
+            } else if deletes.contains(id) {
+                migrated.append(.delete(id))
+            }
         }
-        preferences.pendingSaveIDs = saves
+        if !migrated.isEmpty { try storage.upsertPendingChanges(migrated) }
+        preferences.pendingSaveIDs = []
+        preferences.pendingDeleteIDs = []
     }
 
-    private func performSyncCycle() async {
+    private func enqueueUnsyncedLocalMemosForInitialMerge() throws {
+        let localMemos = try storage.fetchAllPayloads()
+        if initialSnapshotPayloadsByID == nil,
+           try captureSnapshot(reason: .beforeInitialSync, payloads: localMemos) {
+            initialSnapshotPayloadsByID = Dictionary(uniqueKeysWithValues: localMemos.map { ($0.id, $0) })
+        }
+        try enqueueLocalSaves(localMemos)
+    }
+
+    private func enqueueLocalSaves(_ localMemos: [SyncedMemoPayload]) throws {
+        let existing = Set(try storage.fetchPendingChanges().map(\.id))
+        let changes = localMemos.filter { !existing.contains($0.id) }.map { MemoCloudRecordChange.save($0.id) }
+        if !changes.isEmpty { try storage.upsertPendingChanges(changes) }
+    }
+
+    private func performSyncCycle(generation: UInt64) async {
+        guard isCurrent(generation), isTransportRunning, cycleGeneration == nil else { return }
+        cycleGeneration = generation
+        defer {
+            if cycleGeneration == generation { cycleGeneration = nil }
+        }
+        cycleFailure = nil
+        candidateCursor = nil
+        isFetching = true
+        isAwaitingFetchReturn = true
         updateSyncState(.syncing)
+
         do {
             try await transport.fetchChanges()
-            let changes = makePendingChanges()
+            guard isCurrent(generation), isTransportRunning else { return }
+            isAwaitingFetchReturn = false
+            commitFetchCursor()
+            guard cycleFailure == nil else { return }
+            let changes = try storage.fetchPendingChanges()
             if !changes.isEmpty {
                 await transport.schedulePendingChanges(changes)
+                guard isCurrent(generation), isTransportRunning, cycleFailure == nil else { return }
             }
             try await transport.sendChanges()
+            guard isCurrent(generation), isTransportRunning, cycleFailure == nil else { return }
+
             let now = Date()
             preferences.hasCompletedInitialSync = true
-            hasCapturedInitialSyncSnapshot = false
+            initialSnapshotPayloadsByID = nil
             preferences.lastSyncedAt = now
             updateSyncState(.idle(lastSyncedAt: now))
         } catch {
-            updateSyncState(.error(mapFailureCode(error)))
+            guard isCurrent(generation), isTransportRunning else { return }
+            recordFailure(cycleFailure ?? mapFailureCode(error), replayCursor: isFetching)
+            if isAwaitingFetchReturn {
+                isAwaitingFetchReturn = false
+                isFetching = false
+            }
         }
     }
 
-    private func makePendingChanges() -> [MemoCloudRecordChange] {
-        let saves = preferences.pendingSaveIDs.sorted { $0.uuidString < $1.uuidString }.map(MemoCloudRecordChange.save)
-        let deletes = preferences.pendingDeleteIDs.sorted { $0.uuidString < $1.uuidString }.map(MemoCloudRecordChange.delete)
-        return saves + deletes
+    private func commitFetchCursor() {
+        if cycleFailure == nil, !needsCursorReplay, let data = candidateCursor {
+            preferences.stateSerialization = data
+        }
+        candidateCursor = nil
+        isFetching = false
     }
 
-    private func applyFetchedRecords(_ remotePayloads: [SyncedMemoPayload]) async {
+    private func recordFailure(_ code: MemoCloudSyncFailureCode, replayCursor: Bool = false) {
+        if replayCursor {
+            needsCursorReplay = true
+            candidateCursor = nil
+        }
+        cycleFailure = code
+        updateSyncState(.error(code))
+    }
+
+    private func applyFetchedRecords(_ remotePayloads: [SyncedMemoPayload], generation: UInt64) async throws {
+        let pendingDeletes = Set(try storage.fetchPendingChanges().filter { $0.operation == .delete }.map(\.id))
+        var overwrites: [SyncedMemoPayload] = []
+        var writes: [MemoCloudMergeOutcome] = []
+        for remote in remotePayloads where !pendingDeletes.contains(remote.id) {
+            if let local = try storage.fetchPayload(id: remote.id) {
+                let outcome = MemoCloudSyncMerge.merge(local: local, remote: remote)
+                if outcome.didChangeLocal { overwrites.append(local) }
+                writes.append(outcome)
+            } else {
+                writes.append(MemoCloudMergeOutcome(merged: remote, didChangeLocal: true, shouldPushToCloud: false))
+            }
+        }
+        try protectLocalMemos(overwrites)
+
         var didModifyVisibleMemos = false
         var reschedules: [MemoCloudRecordChange] = []
-        var pendingSaves = preferences.pendingSaveIDs
-        let pendingDeletes = preferences.pendingDeleteIDs
-
-        if !isPerformingInitialSyncWithSnapshot {
-            let willOverwriteExistingLocal = remotePayloads.contains { remote in
-                guard !pendingDeletes.contains(remote.id),
-                      let local = try? storage.fetchPayload(id: remote.id) else {
-                    return false
-                }
-                return MemoCloudSyncMerge.merge(local: local, remote: remote).didChangeLocal
-            }
-            if willOverwriteExistingLocal {
-                captureSnapshotIfNeeded(reason: .beforeRemoteChange)
-            }
-        }
-
-        for remote in remotePayloads {
-            guard !pendingDeletes.contains(remote.id) else { continue }
-            let local = try? storage.fetchPayload(id: remote.id)
-            if let local {
-                let outcome = MemoCloudSyncMerge.merge(local: local, remote: remote)
-                if (try? storage.upsertRemotePayload(outcome.merged)) != nil {
-                    if outcome.shouldPushToCloud {
-                        pendingSaves.insert(local.id)
-                        reschedules.append(.save(local.id))
-                    } else {
-                        pendingSaves.remove(remote.id)
-                    }
-                    if outcome.didChangeLocal {
-                        didModifyVisibleMemos = true
-                    }
-                }
+        defer { if didModifyVisibleMemos { remoteChangesSubject.send(()) } }
+        for write in writes {
+            try storage.upsertRemotePayload(write.merged)
+            didModifyVisibleMemos = didModifyVisibleMemos || write.didChangeLocal
+            if write.shouldPushToCloud {
+                reschedules.append(.save(write.merged.id))
             } else {
-                if (try? storage.upsertRemotePayload(remote)) != nil {
-                    pendingSaves.remove(remote.id)
-                    didModifyVisibleMemos = true
-                }
+                try storage.removePendingChanges(ids: [write.merged.id], matching: .save)
             }
         }
-
-        preferences.pendingSaveIDs = pendingSaves
-        preferences.pendingDeleteIDs = pendingDeletes
-
-        if !reschedules.isEmpty, isTransportRunning {
-            await transport.schedulePendingChanges(reschedules)
-        }
-        if didModifyVisibleMemos {
-            remoteChangesSubject.send(())
+        if !reschedules.isEmpty {
+            try storage.upsertPendingChanges(reschedules)
+            if isCurrent(generation), canSend {
+                await transport.schedulePendingChanges(reschedules)
+            }
         }
     }
 
-    private func applyFetchedDeletions(_ ids: [UUID]) {
-        if !isPerformingInitialSyncWithSnapshot {
-            let willDeleteExistingLocal = ids.contains { (try? storage.fetchPayload(id: $0)) != nil }
-            if willDeleteExistingLocal {
-                captureSnapshotIfNeeded(reason: .beforeRemoteChange)
-            }
-        }
+    private func applyFetchedDeletions(_ ids: [UUID]) throws {
+        let locals = try ids.compactMap { try storage.fetchPayload(id: $0) }
+        try protectLocalMemos(locals)
 
         var didDeleteAny = false
-        var pendingSaves = preferences.pendingSaveIDs
-        var pendingDeletes = preferences.pendingDeleteIDs
-
+        defer { if didDeleteAny { remoteChangesSubject.send(()) } }
         for id in ids {
-            if (try? storage.deleteLocalMemo(id: id)) == true {
-                didDeleteAny = true
-            }
-            pendingSaves.remove(id)
-            pendingDeletes.remove(id)
-        }
-
-        preferences.pendingSaveIDs = pendingSaves
-        preferences.pendingDeleteIDs = pendingDeletes
-
-        if didDeleteAny {
-            remoteChangesSubject.send(())
+            if try storage.deleteLocalMemo(id: id) { didDeleteAny = true }
+            try storage.removePendingChanges(ids: [id], matching: nil)
         }
     }
 
-    private func handleFailedRecordSaves(_ failures: [MemoCloudRecordSaveFailure]) async {
-        var serverRecordsToMerge: [SyncedMemoPayload] = []
-        var nonConflictError: MemoCloudSyncFailureCode?
-
-        for failure in failures {
-            if let serverRecord = failure.serverRecord {
-                serverRecordsToMerge.append(serverRecord)
-            } else {
-                nonConflictError = failure.failureCode
-            }
+    private func handleFailedRecordSaves(_ failures: [MemoCloudRecordSaveFailure], generation: UInt64) async throws {
+        if failures.contains(where: { $0.kind == .userDeletedZone }) {
+            pauseAfterPurge()
+            return
         }
-
-        if !serverRecordsToMerge.isEmpty {
-            await applyFetchedRecords(serverRecordsToMerge)
+        if failures.contains(where: { $0.kind == .zoneNotFound }) {
+            try await rebuildZone(generation: generation)
+        } else {
+            try await applyFetchedRecords(failures.compactMap(\.serverRecord), generation: generation)
         }
-        if let nonConflictError, isTransportRunning {
-            updateSyncState(.error(nonConflictError))
+        guard isCurrent(generation), isTransportRunning else { return }
+        if let failure = failures.first(where: { $0.serverRecord == nil }) {
+            recordFailure(failure.failureCode)
+        }
+    }
+
+    private func rebuildZone(generation: UInt64) async throws {
+        try storage.clearAllCloudSystemFields()
+        try enqueueLocalSaves(storage.fetchAllPayloads())
+        transport.recreateZone()
+        if isCurrent(generation), canSend {
+            await transport.schedulePendingChanges(try storage.fetchPendingChanges())
+        }
+    }
+
+    private func pauseAfterPurge() {
+        preferences.isSyncEnabled = false
+        // Stopping is deferred because this can be called from handleEvent.
+        deactivate(as: .disabled)
+        beginMetadataReset(.purge)
+        do {
+            try finishMetadataReset()
+        } catch {
+            updateSyncState(.error(.syncError))
         }
     }
 
     private func handleAccountChange(_ reason: MemoCloudAccountChangeReason) async {
-        switch reason {
-        case .signOut:
-            if isTransportRunning {
-                isTransportRunning = false
-                await transport.stop()
-            }
-            updateSyncState(.accountUnavailable(.noAccount))
+        if reason == .signIn {
+            // A running engine already knows which account has signed in.
+            if !isTransportRunning { await reconcileNow() }
+            return
+        }
 
-        case .switchAccounts:
-            if isTransportRunning {
-                isTransportRunning = false
-                await transport.stop()
+        deactivate(as: reason == .signOut ? .accountUnavailable(.noAccount) : .syncing)
+        let generation = activationGeneration
+        if reason == .switchAccounts {
+            beginMetadataReset(.accountSwitch)
+            do {
+                try finishMetadataReset()
+            } catch {
+                recordFailure(.syncError)
+                return
             }
-            preferences.stateSerialization = nil
-            preferences.hasCompletedInitialSync = false
-            hasCapturedInitialSyncSnapshot = false
+        }
+        await stopTask?.value
+        guard isCurrent(generation), reason == .switchAccounts else { return }
+        await reconcileNow()
+    }
+
+    private func beginMetadataReset(_ reason: MemoCloudMetadataReset) {
+        preferences.pendingMetadataReset = reason
+        preferences.stateSerialization = nil
+        preferences.lastSyncedAt = nil
+        preferences.hasCompletedInitialSync = false
+        initialSnapshotPayloadsByID = nil
+    }
+
+    private func finishMetadataReset() throws {
+        guard let reset = preferences.pendingMetadataReset else { return }
+        if reset == .accountSwitch {
+            try storage.clearAllPendingChanges()
             preferences.pendingSaveIDs = []
             preferences.pendingDeleteIDs = []
-            try? storage.clearAllCloudSystemFields()
-            await reconcileActivation(entitlement: purchases.state.entitlement)
-
-        case .signIn:
-            await reconcileActivation(entitlement: purchases.state.entitlement)
         }
+        try storage.clearAllCloudSystemFields()
+        preferences.pendingMetadataReset = nil
+    }
+
+    private func protectLocalMemos(_ locals: [SyncedMemoPayload]) throws {
+        guard !locals.isEmpty, snapshotStore?.enforcesSnapshotBeforeMutation == true else { return }
+        if let initialSnapshotPayloadsByID, locals.allSatisfy({ local in
+            initialSnapshotPayloadsByID[local.id]?.hasSameRevision(as: local) == true
+        }) {
+            return
+        }
+        try captureSnapshot(reason: .beforeRemoteChange, payloads: storage.fetchAllPayloads())
     }
 
     @discardableResult
-    private func captureSnapshotIfNeeded(reason: MemoRecoverySnapshotReason) -> Bool {
-        guard let snapshotStore,
-              let payloads = try? storage.fetchAllPayloads(),
-              !payloads.isEmpty else {
+    private func captureSnapshot(reason: MemoRecoverySnapshotReason, payloads: [SyncedMemoPayload]) throws -> Bool {
+        guard let snapshotStore, snapshotStore.enforcesSnapshotBeforeMutation, !payloads.isEmpty else {
             return false
         }
-        return (try? snapshotStore.saveSnapshot(memos: payloads.map(\.memo), reason: reason)) != nil
+        guard try snapshotStore.saveSnapshot(memos: payloads.map(\.memo), reason: reason) != nil else {
+            throw MemoCloudSyncError.failure(.syncError)
+        }
+        return true
     }
 
     private func mapFailureCode(_ error: Error) -> MemoCloudSyncFailureCode {

@@ -3,6 +3,11 @@ import Foundation
 
 @MainActor
 protocol MemoSyncStorage {
+    func fetchPendingChanges() throws -> [MemoCloudRecordChange]
+    func hasPendingChange(_ change: MemoCloudRecordChange) throws -> Bool
+    func upsertPendingChanges(_ changes: [MemoCloudRecordChange]) throws
+    func removePendingChanges(ids: [UUID], matching operation: MemoCloudPendingOperation?) throws
+    func clearAllPendingChanges() throws
     func fetchAllPayloads() throws -> [SyncedMemoPayload]
     func fetchPayload(id: UUID) throws -> SyncedMemoPayload?
     func upsertRemotePayload(_ payload: SyncedMemoPayload) throws
@@ -17,6 +22,58 @@ final class CoreDataMemoSyncStorage: MemoSyncStorage {
 
     init(coreDataManager: CoreDataManageable) {
         self.coreDataManager = coreDataManager
+    }
+
+    func fetchPendingChanges() throws -> [MemoCloudRecordChange] {
+        let request = PendingMemoSyncEntity.fetchRequest()
+        request.sortDescriptors = [NSSortDescriptor(key: "updatedAt", ascending: true)]
+        return try coreDataManager.fetch(request).compactMap { row in
+            guard let id = row.memoID, let operation = row.operation.flatMap(MemoCloudPendingOperation.init(rawValue:)) else {
+                return nil
+            }
+            return operation == .save ? .save(id) : .delete(id)
+        }
+    }
+
+    func hasPendingChange(_ change: MemoCloudRecordChange) throws -> Bool {
+        let request = PendingMemoSyncEntity.fetchRequest()
+        request.predicate = NSPredicate(format: "memoID == %@ AND operation == %@", change.id as CVarArg, change.operation.rawValue)
+        request.fetchLimit = 1
+        return try !coreDataManager.fetch(request).isEmpty
+    }
+
+    func upsertPendingChanges(_ changes: [MemoCloudRecordChange]) throws {
+        try MemoSyncOutbox(coreDataManager: coreDataManager).save(changes)
+    }
+
+    func removePendingChanges(ids: [UUID], matching operation: MemoCloudPendingOperation?) throws {
+        guard !ids.isEmpty else { return }
+        let request = PendingMemoSyncEntity.fetchRequest()
+        let idPredicate = NSPredicate(format: "memoID IN %@", ids)
+        if let operation {
+            request.predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+                idPredicate, NSPredicate(format: "operation == %@", operation.rawValue)
+            ])
+        } else {
+            request.predicate = idPredicate
+        }
+        try deleteOutboxRows(matching: request)
+    }
+
+    func clearAllPendingChanges() throws {
+        try deleteOutboxRows(matching: PendingMemoSyncEntity.fetchRequest())
+    }
+
+    private func deleteOutboxRows(matching request: NSFetchRequest<PendingMemoSyncEntity>) throws {
+        let rows = try coreDataManager.fetch(request)
+        guard !rows.isEmpty else { return }
+        rows.forEach(coreDataManager.delete)
+        do {
+            try coreDataManager.saveContext()
+        } catch {
+            rows.forEach { coreDataManager.context.refresh($0, mergeChanges: false) }
+            throw error
+        }
     }
 
     func fetchAllPayloads() throws -> [SyncedMemoPayload] {
@@ -108,5 +165,46 @@ final class CoreDataMemoSyncStorage: MemoSyncStorage {
             pinUpdatedAt: entity.pinUpdatedAt,
             cloudSystemFields: entity.cloudSystemFields
         )
+    }
+}
+
+
+// Stages outbox writes in the caller's context so the memo and its sync intent
+// are committed together. Restore only the rows owned by this write on failure.
+struct MemoSyncOutbox {
+    let coreDataManager: CoreDataManageable
+
+    func save(_ changes: [MemoCloudRecordChange]) throws {
+        let context = coreDataManager.context
+        var inserted: [PendingMemoSyncEntity] = []
+        var updated: [PendingMemoSyncEntity] = []
+        var changesByID: [UUID: MemoCloudRecordChange] = [:]
+        for change in changes {
+            changesByID[change.id] = change
+        }
+
+        do {
+            for (id, change) in changesByID {
+                let request = PendingMemoSyncEntity.fetchRequest()
+                request.predicate = NSPredicate(format: "memoID == %@", id as CVarArg)
+                request.fetchLimit = 1
+                let row: PendingMemoSyncEntity
+                if let existing = try coreDataManager.fetch(request).first {
+                    row = existing
+                    updated.append(row)
+                } else {
+                    row = PendingMemoSyncEntity(context: context)
+                    row.memoID = id
+                    inserted.append(row)
+                }
+                row.operation = change.operation.rawValue
+                row.updatedAt = Date()
+            }
+            try coreDataManager.saveContext()
+        } catch {
+            inserted.forEach { context.delete($0) }
+            updated.forEach { context.refresh($0, mergeChanges: false) }
+            throw error
+        }
     }
 }

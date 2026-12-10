@@ -272,19 +272,19 @@
         }
       }
     },
-    "Ad removal and iCloud memo sync are enabled.": {
+    "Ad removal is active, and iCloud memo sync is available.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ad removal and iCloud memo sync are enabled."
+            "value": "Ad removal is active, and iCloud memo sync is available."
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "광고 제거와 iCloud 메모 동기화가 적용되어 있습니다."
+            "value": "광고 제거가 적용되었으며 iCloud 메모 동기화를 이용할 수 있습니다."
           }
         }
       }

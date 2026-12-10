@@ -37,8 +37,20 @@ final class DIContainer {
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
 
     @MainActor func startCloudSyncIfNeeded() {
-        guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
-        _ = memoCloudSync
+        Self.startCloudSyncIfNeeded(
+            isTestHost: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+            snapshotStore: memoRecoverySnapshotStore
+        ) { _ = memoCloudSync }
+    }
+
+    @MainActor static func startCloudSyncIfNeeded(
+        isTestHost: Bool,
+        snapshotStore: @autoclosure () -> any MemoRecoverySnapshotStoring,
+        start: () -> Void
+    ) {
+        guard !isTestHost else { return }
+        try? snapshotStore().prune()
+        start()
     }
 
     @MainActor private func withBottomAd<T: BaseViewController>(_ controller: T, placement: BannerPlacement) -> T {

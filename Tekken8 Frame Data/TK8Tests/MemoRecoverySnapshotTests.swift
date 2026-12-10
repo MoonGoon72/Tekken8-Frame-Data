@@ -489,6 +489,146 @@ final class MemoRecoverySnapshotTests: XCTestCase {
         }
     }
 
+    func testStartupPrunesExpiredFilesBeforeStartingSyncAndSkipsTestHost() throws {
+        let baseline = Date().addingTimeInterval(-31 * 86_400)
+        let store = FileMemoRecoverySnapshotStore(directoryURL: tempDirectory, now: { baseline })
+        let memo = Memo(id: UUID(), characterName: "Jin", title: "Old", body: "Old", isPinned: false, updatedAt: baseline)
+        let snapshot = try XCTUnwrap(store.saveSnapshot(memos: [memo], reason: .beforeInitialSync))
+        let file = tempDirectory.appendingPathComponent(snapshot.fileName)
+        let liveClockStore = FileMemoRecoverySnapshotStore(directoryURL: tempDirectory)
+
+        DIContainer.startCloudSyncIfNeeded(isTestHost: true, snapshotStore: liveClockStore) {
+            XCTFail("The XCTest host must skip startup work")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        var started = false
+        DIContainer.startCloudSyncIfNeeded(isTestHost: false, snapshotStore: liveClockStore) {
+            XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+            started = true
+        }
+        XCTAssertTrue(started)
+    }
+
+    func testCorruptIndexNeverOverwritesIndexOrRemovesBackupFiles() throws {
+        let store = FileMemoRecoverySnapshotStore(directoryURL: tempDirectory)
+        let memo = Memo(id: UUID(), characterName: "Jin", title: "Preserve", body: "Preserve", isPinned: false, updatedAt: Date())
+        let snapshot = try XCTUnwrap(store.saveSnapshot(memos: [memo], reason: .beforeInitialSync))
+        let backup = tempDirectory.appendingPathComponent(snapshot.fileName)
+        let originalBackup = try Data(contentsOf: backup)
+        let index = tempDirectory.appendingPathComponent("index.json")
+        let corruptIndex = Data("{incomplete".utf8)
+        try corruptIndex.write(to: index)
+
+        XCTAssertThrowsError(try store.listSnapshots())
+        XCTAssertThrowsError(try store.loadMemos(for: snapshot.id))
+        XCTAssertThrowsError(try store.saveSnapshot(memos: [memo], reason: .beforeRestore))
+        XCTAssertThrowsError(try store.prune())
+        XCTAssertEqual(try Data(contentsOf: index), corruptIndex)
+        XCTAssertEqual(try Data(contentsOf: backup), originalBackup)
+        XCTAssertEqual(Set(try FileManager.default.contentsOfDirectory(atPath: tempDirectory.path)),
+                       [snapshot.fileName, "index.json"])
+    }
+
+    func testRestoreRequiresPersistedBeforeRestoreSnapshot() async throws {
+        let repository = MockMemoRepository()
+        let current = try repository.save(character: "Jin", title: "Current", body: "Current", isPinned: false)
+        var earlier = current
+        earlier.title = "Earlier"
+        let store = SnapshotStoreRefusingNewSnapshots(memo: earlier)
+        let viewModel = MemoRecoverySnapshotDetailViewModel(
+            snapshot: store.snapshot,
+            snapshotStore: store,
+            memoRepository: repository,
+            syncService: nil,
+            analytics: analytics
+        )
+        viewModel.loadMemos()
+
+        let result = await viewModel.restoreAll()
+
+        XCTAssertEqual(result, .failed)
+        XCTAssertEqual(repository.memos, [current])
+        XCTAssertEqual(store.attemptedReasons, [.beforeRestore])
+        XCTAssertFalse(analytics.events.contains(.memoSnapshotRestored(scope: .all)))
+    }
+
+    func testRestoreResultPresentsAfterConfirmationDismissal() async throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Jin", title: "Current", body: "Current", isPinned: false)
+        let store = SnapshotStoreRefusingNewSnapshots(memo: memo)
+        let viewModel = MemoRecoverySnapshotDetailViewModel(
+            snapshot: store.snapshot,
+            snapshotStore: store,
+            memoRepository: repository,
+            syncService: nil,
+            analytics: analytics
+        )
+        let controller = MemoRecoverySnapshotDetailViewController(viewModel: viewModel)
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let confirmation = UIAlertController(title: "Restore all memos?".localized(), message: nil, preferredStyle: .alert)
+        confirmation.addAction(UIAlertAction(title: "Restore".localized(), style: .default))
+        await withCheckedContinuation { continuation in
+            controller.present(confirmation, animated: false) { continuation.resume() }
+        }
+        confirmation.dismiss(animated: true)
+
+        controller.presentRestoreResult(.failed)
+
+        let resultPresented = expectation(for: NSPredicate { _, _ in
+            MainActor.assumeIsolated {
+                (controller.presentedViewController as? UIAlertController)?.title == "Restore failed".localized()
+            }
+        }, evaluatedWith: nil)
+        await fulfillment(of: [resultPresented], timeout: 3)
+        let result = try XCTUnwrap(controller.presentedViewController as? UIAlertController)
+        XCTAssertFalse(result === confirmation)
+        XCTAssertNil(result.presentedViewController)
+    }
+
+    func testRestoreResultWaitsForUnrelatedModalToDismiss() async throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Jin", title: "Current", body: "Current", isPinned: false)
+        let store = SnapshotStoreRefusingNewSnapshots(memo: memo)
+        let viewModel = MemoRecoverySnapshotDetailViewModel(
+            snapshot: store.snapshot,
+            snapshotStore: store,
+            memoRepository: repository,
+            syncService: nil,
+            analytics: analytics
+        )
+        let controller = MemoRecoverySnapshotDetailViewController(viewModel: viewModel)
+        let window = UIWindow(frame: UIScreen.main.bounds)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let modal = UIViewController()
+        modal.modalPresentationStyle = .fullScreen
+        await withCheckedContinuation { continuation in
+            controller.present(modal, animated: false) { continuation.resume() }
+        }
+
+        controller.presentRestoreResult(.failed)
+
+        XCTAssertTrue(controller.presentedViewController === modal)
+        XCTAssertFalse(modal.isBeingDismissed)
+        guard !modal.isBeingDismissed, controller.presentedViewController === modal else { return }
+
+        await withCheckedContinuation { continuation in
+            modal.dismiss(animated: false) { continuation.resume() }
+        }
+
+        let resultPresented = expectation(for: NSPredicate { _, _ in
+            MainActor.assumeIsolated {
+                (controller.presentedViewController as? UIAlertController)?.title == "Restore failed".localized()
+            }
+        }, evaluatedWith: nil)
+        await fulfillment(of: [resultPresented], timeout: 3)
+    }
+
     private func descendants(_ view: UIView) -> [UIView] {
         view.subviews.flatMap { [$0] + descendants($0) }
     }
@@ -568,4 +708,24 @@ private final class SnapshotTestTransport: MemoCloudSyncTransport {
             await delegate?.transport(self, didReceive: .deletedRecords(deleted))
         }
     }
+}
+
+private final class SnapshotStoreRefusingNewSnapshots: MemoRecoverySnapshotStoring {
+    let snapshot: MemoRecoverySnapshotSummary
+    let memo: Memo
+    private(set) var attemptedReasons: [MemoRecoverySnapshotReason] = []
+
+    init(memo: Memo) {
+        self.memo = memo
+        snapshot = .init(id: UUID(), createdAt: Date(), reason: .beforeInitialSync, memoCount: 1, fileName: "test")
+    }
+
+    func saveSnapshot(memos: [Memo], reason: MemoRecoverySnapshotReason, createdAt: Date?) throws -> MemoRecoverySnapshotSummary? {
+        attemptedReasons.append(reason)
+        return nil
+    }
+
+    func listSnapshots() throws -> [MemoRecoverySnapshotSummary] { [snapshot] }
+    func loadMemos(for snapshotID: UUID) throws -> [Memo] { [memo] }
+    func prune(now: Date) throws {}
 }

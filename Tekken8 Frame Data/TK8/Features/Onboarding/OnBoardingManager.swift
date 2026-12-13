@@ -63,12 +63,6 @@ enum OnboardingManager {
                     iconColor: .tkRed,
                     title: "TK8 Pro · iCloud memo sync".localized(),
                     description: "Automatically sync your memos across your Apple devices with TK8 Pro. Existing ad-free users get it automatically.".localized()
-                ),
-                OnboardingFeature(
-                    icon: "clock.arrow.circlepath",
-                    iconColor: .tkRed,
-                    title: "Automatic recovery points".localized(),
-                    description: "Local snapshots are saved before major sync changes so you can preview and restore memos anytime in Settings.".localized()
                 )
             ]
         }

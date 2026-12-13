@@ -126,16 +126,13 @@ final class OnboardingTests: XCTestCase {
         if category.isAccessibilityCategory { XCTAssertGreaterThan(scroll.contentSize.height, scroll.bounds.height) }
         let labels = views.compactMap { $0 as? UILabel }
         let featureTitles = labels.filter { $0.accessibilityTraits.contains(.header) && $0.accessibilityIdentifier != "onboarding_title" }
-        XCTAssertEqual(featureTitles.count, previousVersion == 0 ? 4 : 2)
+        XCTAssertEqual(featureTitles.count, previousVersion == 0 ? 4 : 1)
         let renderedTitles = featureTitles.compactMap(\.text)
         if previousVersion == 0 {
             XCTAssertTrue(renderedTitles.contains("Frame Data".localized()))
             XCTAssertTrue(renderedTitles.contains("TK8 Pro · iCloud memo sync".localized()))
         } else {
-            XCTAssertEqual(renderedTitles, [
-                "TK8 Pro · iCloud memo sync".localized(),
-                "Automatic recovery points".localized()
-            ])
+            XCTAssertEqual(renderedTitles, ["TK8 Pro · iCloud memo sync".localized()])
         }
         for label in labels {
             let frame = label.convert(label.bounds, to: controller.view)

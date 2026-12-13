@@ -4676,40 +4676,6 @@
           }
         }
       }
-    },
-    "Automatic recovery points": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic recovery points"
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "자동 로컬 복구 지점"
-          }
-        }
-      }
-    },
-    "Local snapshots are saved before major sync changes so you can preview and restore memos anytime in Settings.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local snapshots are saved before major sync changes so you can preview and restore memos anytime in Settings."
-          }
-        },
-        "ko": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "주요 동기화 변경 직전에 기기에 복구 지점이 자동 저장되어, 설정에서 언제든 미리 보고 복원할 수 있습니다."
-          }
-        }
-      }
     }
   },
   "version": "1.0"

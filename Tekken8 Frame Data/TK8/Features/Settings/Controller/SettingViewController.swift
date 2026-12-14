@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-class SettingViewController: BaseViewController {
+final class SettingViewController: BaseViewController {
     private static let supportURL = URL(string: "https://moongoon72.github.io/Tekken8-Frame-Data/support/")!
 
     private let tableView: SettingTableView

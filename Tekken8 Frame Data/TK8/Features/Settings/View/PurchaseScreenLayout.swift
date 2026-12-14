@@ -69,7 +69,7 @@ enum PurchaseScreenLayout {
 
     static func showMessage(_ message: String, from controller: UIViewController) {
         guard controller.presentedViewController == nil else { return }
-        let alert = UIAlertController(title: "Ad removal".localized(), message: message, preferredStyle: .alert)
+        let alert = UIAlertController(title: "TK8 Pro".localized(), message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Accept".localized(), style: .default))
         controller.present(alert, animated: true)
     }

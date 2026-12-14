@@ -2,10 +2,10 @@
 
 ## 상품과 제공 범위
 
-- Product ID: `remove_ad`, 비소모품, 가족 공유 OFF.
+- Product ID: `remove_ad`, 비소모품, 가족 공유 OFF. 앱 내 표시명은 **`TK8 Pro`**를 사용한다(기존 `remove_ad` 구매자도 추가 결제 없이 동일한 `TK8 Pro` 권한을 자동 유지·복원한다).
 - [App Store Connect 상품](https://appstoreconnect.apple.com/apps/6745224754/distribution/iaps/6819986143)의 미국 기준 가격은 USD 2.99, 국가별 자동 조정. 앱은 `Product.displayPrice`를 표시한다.
-- 한 번 구매하면 배너와 기술표 네이티브 광고 및 광고 공간을 제거한다. 같은 App Store 구매 계정의 다른 기기/재설치에서 복원할 수 있다.
-- 환불은 [Apple 환불 페이지](https://reportaproblem.apple.com/)에서 고객이 신청하고 Apple이 처리한다. 페이지를 열기만 하면 구매 권한을 회수하지 않는다.
+- 한 번 구매하면 배너와 기술표 네이티브 광고 및 광고 공간을 제거하고, iCloud 메모 자동 동기화와 자동 로컬 복구 지점(`설정 → iCloud 메모 동기화 → 복구 지점`)을 이용할 수 있다. 수동 `.tk8memos` 백업 내보내기·가져오기는 모든 사용자에게 무료로 유지된다. 메모 목록에서는 별도 프로모션 배너를 두지 않고 `...` 메뉴와 설정 화면에서만 동기화 관리 및 `TK8 Pro` 업셀 진입점을 제공한다. 같은 App Store 구매 계정의 다른 기기/재설치에서 복원할 수 있다.
+- 환불은 [Apple 환불 페이지](https://reportaproblem.apple.com/)에서 고객이 신청하고 Apple이 처리한다. 페이지를 열기만 하면 구매 권한을 회수하지 않는다. 환불이 승인되어 권한이 회수되면 광고 제거와 iCloud 메모 동기화가 즉시 중단되며, 기기에 이미 저장된 로컬 메모와 iCloud에 이미 저장된 데이터는 자동 삭제되지 않고 그대로 유지된다.
 
 ## 권한 계약
 
@@ -70,7 +70,9 @@ App/DIContainer · Services/Purchases/Ads · Features/Settings 구조에 완성�
 
 | 항목 | 처리 상태 | 확인 방법 / 담당 |
 |---|---|---|
-| 제공 범위·1회 구매·가격·구매 전 안내 | 앱 반영 | 운영자가 실제 상품명/설명을 같은 범위로 맞춘다. '평생 모든 기능'처럼 확대하지 않는다. |
+| 제공 범위·1회 구매·가격·구매 전 안내 | 앱 반영 (`TK8 Pro`) | 운영자가 App Store Connect의 기존 `remove_ad` 상품 현지화 표시명(`TK8 Pro`)과 설명(광고 제거 + iCloud 메모 동기화)을 같은 범위로 맞춘다. '평생 모든 기능'처럼 확대하지 않는다. |
+| CloudKit 운영 스키마 및 프로비저닝 | 앱 반영 (`TK8.entitlements`, `iCloud.com.moongoon.TK8`) | 배포 전 운영자가 CloudKit Console에서 `MemoZone`/`Memo` 스키마를 Development → Production으로 배포하고, Xcode에서 `Download Manual Profiles`(iCloud·Push Notifications 반영)를 실행한다. |
+| 개인정보처리방침 갱신 | 초안 반영 (`docs/privacy-policy-update-draft.md`) | 배포 전 운영자가 iCloud Private DB 동기화 안내가 반영된 개정안을 GitHub Wiki에 게시하고 App Store 개인정보 라벨을 확인한다. |
 | 검증 실패·취소·pending·중복·환불 권한 회수 | 구현 및 로컬 테스트 | TestFlight에서 실기기 구매·재설치/계정별 복원·환불·연결 복구 검증을 완료한다. |
 | 환불과 기능 장애 지원 경로 | 앱 반영 | Apple 심사 절차 안내, 개발자 이메일 수신/응대 확인. 환불 페이지 접근만으로 권한 회수하지 않는다. |
 | App Store 사업자정보·유료 계약·적용 EULA | 사용자 준비 완료 보고, 직접 검증 미완료 | 판매 전 운영자가 실제 공개 표시와 콘솔 상태를 확인한다. 자체 EULA 사용 시 표준 EULA 링크를 조정한다. |

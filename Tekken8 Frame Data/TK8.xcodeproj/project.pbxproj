@@ -38,8 +38,8 @@
 /* Begin PBXFileReference section */
 		E4024B2B2D3F399E007C855C /* TK8.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = TK8.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		E41737862D8BD7FC00FE79E1 /* SupabaseAPITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = SupabaseAPITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
-		E46814372DD48870004CA6E9 /* TK8Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TK8Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		E42500000000000000000002 /* TK8UITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TK8UITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		E46814372DD48870004CA6E9 /* TK8Tests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = TK8Tests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -79,14 +79,14 @@
 			path = SupabaseAPITests;
 			sourceTree = "<group>";
 		};
-		E46814382DD48870004CA6E9 /* TK8Tests */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = TK8Tests;
-			sourceTree = "<group>";
-		};
 		E42500000000000000000003 /* TK8UITests */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = TK8UITests;
+			sourceTree = "<group>";
+		};
+		E46814382DD48870004CA6E9 /* TK8Tests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = TK8Tests;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -204,6 +204,25 @@
 			productReference = E41737862D8BD7FC00FE79E1 /* SupabaseAPITests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		E42500000000000000000001 /* TK8UITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = E42500000000000000000005 /* Build configuration list for PBXNativeTarget "TK8UITests" */;
+			buildPhases = (
+				E42500000000000000000004 /* Sources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				E42500000000000000000008 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				E42500000000000000000003 /* TK8UITests */,
+			);
+			name = TK8UITests;
+			productName = TK8UITests;
+			productReference = E42500000000000000000002 /* TK8UITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 		E46814362DD48870004CA6E9 /* TK8Tests */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = E468143B2DD48870004CA6E9 /* Build configuration list for PBXNativeTarget "TK8Tests" */;
@@ -226,25 +245,6 @@
 			productName = TK8Tests;
 			productReference = E46814372DD48870004CA6E9 /* TK8Tests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
-		};
-		E42500000000000000000001 /* TK8UITests */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = E42500000000000000000005 /* Build configuration list for PBXNativeTarget "TK8UITests" */;
-			buildPhases = (
-				E42500000000000000000004 /* Sources */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-				E42500000000000000000008 /* PBXTargetDependency */,
-			);
-			fileSystemSynchronizedGroups = (
-				E42500000000000000000003 /* TK8UITests */,
-			);
-			name = TK8UITests;
-			productName = TK8UITests;
-			productReference = E42500000000000000000002 /* TK8UITests.xctest */;
-			productType = "com.apple.product-type.bundle.ui-testing";
 		};
 /* End PBXNativeTarget section */
 
@@ -339,14 +339,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		E46814332DD48870004CA6E9 /* Sources */ = {
+		E42500000000000000000004 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		E42500000000000000000004 /* Sources */ = {
+		E46814332DD48870004CA6E9 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -361,12 +361,12 @@
 			target = E4024B2A2D3F399E007C855C /* TK8 */;
 			targetProxy = E417378A2D8BD7FC00FE79E1 /* PBXContainerItemProxy */;
 		};
-		E46BDF3D2F581471001CEFD0 /* PBXTargetDependency */ = {
+		E42500000000000000000008 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = E4024B2A2D3F399E007C855C /* TK8 */;
 			targetProxy = E46BDF3C2F581471001CEFD0 /* PBXContainerItemProxy */;
 		};
-		E42500000000000000000008 /* PBXTargetDependency */ = {
+		E46BDF3D2F581471001CEFD0 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = E4024B2A2D3F399E007C855C /* TK8 */;
 			targetProxy = E46BDF3C2F581471001CEFD0 /* PBXContainerItemProxy */;
@@ -382,6 +382,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CODE_SIGN_ENTITLEMENTS = TK8/TK8.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
 				CODE_SIGN_STYLE = Manual;
@@ -403,7 +404,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.2.6;
+				MARKETING_VERSION = 2.3.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -430,6 +431,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = NO;
+				CODE_SIGN_ENTITLEMENTS = TK8/TK8.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Development";
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "iPhone Developer";
 				CODE_SIGN_STYLE = Manual;
@@ -451,7 +453,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 2.2.6;
+				MARKETING_VERSION = 2.3.0;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-ObjC",
@@ -637,6 +639,36 @@
 			};
 			name = Release;
 		};
+		E42500000000000000000006 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moongoon.TK8UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = TK8;
+			};
+			name = Debug;
+		};
+		E42500000000000000000007 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.moongoon.TK8UITests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_TARGET_NAME = TK8;
+			};
+			name = Release;
+		};
 		E468143C2DD48870004CA6E9 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -685,36 +717,6 @@
 			};
 			name = Release;
 		};
-		E42500000000000000000006 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.moongoon.TK8UITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
-				TEST_TARGET_NAME = TK8;
-			};
-			name = Debug;
-		};
-		E42500000000000000000007 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				GENERATE_INFOPLIST_FILE = YES;
-				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
-				PRODUCT_BUNDLE_IDENTIFIER = com.moongoon.TK8UITests;
-				PRODUCT_NAME = "$(TARGET_NAME)";
-				SDKROOT = iphoneos;
-				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
-				SWIFT_VERSION = 5.0;
-				TARGETED_DEVICE_FAMILY = 1;
-				TEST_TARGET_NAME = TK8;
-			};
-			name = Release;
-		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -745,20 +747,20 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		E468143B2DD48870004CA6E9 /* Build configuration list for PBXNativeTarget "TK8Tests" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				E468143C2DD48870004CA6E9 /* Debug */,
-				E468143D2DD48870004CA6E9 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		E42500000000000000000005 /* Build configuration list for PBXNativeTarget "TK8UITests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				E42500000000000000000006 /* Debug */,
 				E42500000000000000000007 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		E468143B2DD48870004CA6E9 /* Build configuration list for PBXNativeTarget "TK8Tests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				E468143C2DD48870004CA6E9 /* Debug */,
+				E468143D2DD48870004CA6E9 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

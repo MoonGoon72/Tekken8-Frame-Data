@@ -89,16 +89,16 @@ final class AdRemovalNoticeView: UIView {
     func display(_ notice: AdRemovalNoticeViewModel.Notice) {
         switch notice {
         case .general:
-            message.text = "You can use the app without ads.".localized()
+            message.text = "Upgrade to TK8 Pro for no ads and iCloud memo sync.".localized()
             message.font = .preferredFont(forTextStyle: .subheadline)
             price.isHidden = true
             close.accessibilityLabel = "Close".localized()
         case .priceReduction(let comparison):
-            message.text = "Ad-free frame data".localized()
+            message.text = "TK8 Pro".localized()
             message.font = .preferredFont(forTextStyle: .headline)
             price.text = String(format: "%1$@ · %2$lld%% lower".localized(), comparison.currentDisplayPrice, Int64(comparison.percentLower))
             price.isHidden = false
-            close.accessibilityLabel = "Close ad removal price notice".localized()
+            close.accessibilityLabel = "Close TK8 Pro price notice".localized()
         }
     }
 

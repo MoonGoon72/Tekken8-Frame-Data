@@ -65,10 +65,10 @@ final class PurchaseInformationViewController: UIViewController {
     }
 
     private static let paragraphs = [
-        "Removes banner ads and native ads in the move list in this app. This is not a subscription and does not renew automatically. Check the price on the purchase button and Apple's payment confirmation screen.",
-        "Ad removal is enabled once the purchase is completed and verified. A pending or failed payment is not treated as a completed purchase. If ad removal is not enabled, try Restore Purchases or contact the developer.",
+        "TK8 Pro removes banner ads and native ads in the move list and enables iCloud memo sync in this app. This is not a subscription and does not renew automatically. Check the price on the purchase button and Apple's payment confirmation screen.",
+        "TK8 Pro is enabled once the purchase is completed and verified. A pending or failed payment is not treated as a completed purchase. Existing ad removal purchasers automatically receive TK8 Pro benefits. If TK8 Pro is not enabled, try Restore Purchases or contact the developer.",
         "Purchases can be restored on supported devices using the same App Store purchase account. Transfer to another Apple Account and Family Sharing are not supported. An internet connection may be required to purchase or restore.",
-        "You can request a refund through Apple's Report a Problem page. Refund eligibility and processing are subject to applicable law and Apple's procedures; submitting a request does not guarantee approval. Ad removal is disabled if a refund is approved and the purchase entitlement is revoked. Contact the developer if the purchased feature does not work as described.",
+        "You can request a refund through Apple's Report a Problem page. Refund eligibility and processing are subject to applicable law and Apple's procedures; submitting a request does not guarantee approval. If a refund is approved and the purchase entitlement is revoked, ad removal and iCloud memo sync are disabled; memos already stored on your device remain intact and are not deleted. Contact the developer if the purchased feature does not work as described.",
         "Rights to cancel purchases by minors made without their legal representative's consent apply where provided by applicable law. This notice does not limit statutory consumer rights, including withdrawal and refund rights."
     ]
 }

@@ -8,13 +8,13 @@
       "internalID": "6819986143",
       "localizations": [
         {
-          "description": "Permanently removes in-app ads.",
-          "displayName": "Permanently Remove Ads",
+          "description": "Removes in-app ads and enables iCloud memo sync.",
+          "displayName": "TK8 Pro",
           "locale": "en_US"
         },
         {
-          "description": "앱 내 광고를 영구 제거합니다.",
-          "displayName": "광고 영구 제거",
+          "description": "앱 내 광고를 제거하고 iCloud 메모 동기화를 이용합니다.",
+          "displayName": "TK8 Pro",
           "locale": "ko"
         }
       ],

@@ -5,6 +5,7 @@
 //  Created by 문영균 on 4/18/25.
 //
 
+import Combine
 import UIKit
 
 final class DIContainer {
@@ -19,7 +20,38 @@ final class DIContainer {
     @MainActor private lazy var purchases = AdRemovalPurchaseService(store: StoreKitAdRemovalStore())
     @MainActor private lazy var adRemovalPriceCampaign = AdRemovalPriceCampaign.load()
     @MainActor private lazy var ads = BannerAdService(purchases: purchases)
+    @MainActor private lazy var memoRecoverySnapshotStore: any MemoRecoverySnapshotStoring =
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? FileMemoRecoverySnapshotStore()
+            : NoOpMemoRecoverySnapshotStore()
+    @MainActor private lazy var memoCloudSync = MemoCloudSyncService(
+        purchases: purchases,
+        storage: CoreDataMemoSyncStorage(coreDataManager: coreDataManager),
+        transport: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+            ? CloudKitMemoSyncTransport()
+            : NoOpMemoCloudSyncTransport(),
+        preferences: UserDefaultsMemoCloudSyncPreferenceStore(manager: userDefaultsManager),
+        snapshotStore: memoRecoverySnapshotStore,
+        analytics: analytics
+    )
     @MainActor lazy var appearance = AppAppearance(repository: DefaultAppThemeRepository(manager: userDefaultsManager))
+
+    @MainActor func startCloudSyncIfNeeded() {
+        Self.startCloudSyncIfNeeded(
+            isTestHost: ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil,
+            snapshotStore: memoRecoverySnapshotStore
+        ) { _ = memoCloudSync }
+    }
+
+    @MainActor static func startCloudSyncIfNeeded(
+        isTestHost: Bool,
+        snapshotStore: @autoclosure () -> any MemoRecoverySnapshotStoring,
+        start: () -> Void
+    ) {
+        guard !isTestHost else { return }
+        try? snapshotStore().prune()
+        start()
+    }
 
     @MainActor private func withBottomAd<T: BaseViewController>(_ controller: T, placement: BannerPlacement) -> T {
         controller.bannerAdHost = makeBottomAdHost(placement: placement)
@@ -30,10 +62,58 @@ final class DIContainer {
         return BannerAdHost(service: ads, placement: placement, analytics: analytics, contentSpacing: contentSpacing)
     }
 
+    @MainActor func makeMemoCloudSyncSettingsViewModel() -> MemoCloudSyncSettingsViewModel {
+        MemoCloudSyncSettingsViewModel(
+            syncService: memoCloudSync,
+            purchases: purchases,
+            analytics: analytics
+        )
+    }
+
+    @MainActor func makeMemoCloudSyncSettingsViewController() -> MemoCloudSyncSettingsViewController {
+        MemoCloudSyncSettingsViewController(
+            viewModel: makeMemoCloudSyncSettingsViewModel(),
+            makePurchaseNotice: { [self] in makePurchaseNoticeViewController() },
+            makeRecoverySnapshots: { [self] in makeMemoRecoverySnapshotListViewController() }
+        )
+    }
+
+    @MainActor func makeMemoRecoverySnapshotListViewController() -> MemoRecoverySnapshotListViewController {
+        let repository = makeMemoRepository()
+        let listViewModel = MemoRecoverySnapshotListViewModel(
+            snapshotStore: memoRecoverySnapshotStore,
+            analytics: analytics
+        )
+        return MemoRecoverySnapshotListViewController(
+            viewModel: listViewModel,
+            makeDetailViewController: { [self] snapshot in
+                let detailViewModel = MemoRecoverySnapshotDetailViewModel(
+                    snapshot: snapshot,
+                    snapshotStore: memoRecoverySnapshotStore,
+                    memoRepository: repository,
+                    syncService: memoCloudSync,
+                    analytics: analytics
+                )
+                return MemoRecoverySnapshotDetailViewController(viewModel: detailViewModel)
+            }
+        )
+    }
+
+    @MainActor private func makeMemoRepository() -> DefaultMemoRepository {
+        let syncService = memoCloudSync
+        return DefaultMemoRepository(coreDataManager: coreDataManager) { change in
+            Task { @MainActor [weak syncService] in
+                syncService?.handleLocalChange(change)
+            }
+        }
+    }
+
     @MainActor func makeSettingViewController() -> SettingViewController {
         withBottomAd(SettingViewController(analytics: analytics, ads: ads,
             purchaseViewModel: SettingsPurchaseViewModel(purchases: purchases),
             makePurchaseNotice: { [self] viewModel in makePurchaseNoticeViewController(viewModel: viewModel) },
+            memoSyncViewModel: makeMemoCloudSyncSettingsViewModel(),
+            makeMemoCloudSyncSettings: { [self] in makeMemoCloudSyncSettingsViewController() },
             appearance: appearance), placement: .settings)
     }
 
@@ -111,21 +191,46 @@ final class DIContainer {
     }
 
     @MainActor func makeMemoListViewController(characterListViewModel: any CharacterSelectable) -> MemoListViewController {
-        let repository = DefaultMemoRepository(coreDataManager: coreDataManager)
-        let controller = makeMemoListViewController(characterListViewModel: characterListViewModel, repository: repository)
+        let syncService = memoCloudSync
+        let repository = makeMemoRepository()
+        let controller = makeMemoListViewController(
+            characterListViewModel: characterListViewModel,
+            repository: repository,
+            remoteChangesPublisher: syncService.remoteChangesPublisher,
+            memoCloudSync: syncService,
+            purchases: purchases
+        )
+        controller.onOpenICloudSyncSettings = { [weak controller, self] in
+            guard let navigation = controller?.navigationController,
+                  navigation.topViewController === controller else { return }
+            navigation.pushViewController(self.makeMemoCloudSyncSettingsViewController(), animated: true)
+        }
+        controller.onOpenUpgrade = { [weak controller, self] in
+            guard let navigation = controller?.navigationController,
+                  navigation.topViewController === controller else { return }
+            navigation.pushViewController(self.makePurchaseNoticeViewController(), animated: true)
+        }
         return withBottomAd(controller, placement: .memoList)
     }
 
     @MainActor private func makeMemoListViewController(
         characterListViewModel: any CharacterSelectable,
-        repository: MemoRepository
+        repository: MemoRepository,
+        remoteChangesPublisher: AnyPublisher<Void, Never>? = nil,
+        memoCloudSync: (any MemoCloudSyncing)? = nil,
+        purchases: (any AdRemovalPurchasing)? = nil
     ) -> MemoListViewController {
-        let viewModel = MemoViewModel(memoRepository: repository)
+        let viewModel = MemoViewModel(
+            memoRepository: repository,
+            remoteChangesPublisher: remoteChangesPublisher
+        )
         return MemoListViewController(
             viewModel: viewModel,
             characterListViewModel: characterListViewModel,
             analytics: analytics,
-            draftStore: memoDraftStore
+            draftStore: memoDraftStore,
+            memoCloudSync: memoCloudSync,
+            purchases: purchases
         ) { memo, draft in
             self.makeMemoComposeViewController(
                 memoViewModel: viewModel,

@@ -1,0 +1,71 @@
+only_rules:
+  - blanket_disable_command
+  - custom_rules
+  - final_test_case
+  - invalid_swiftlint_command
+  - non_overridable_class_declaration
+  - redundant_final
+  - static_over_final_class
+  - superfluous_disable_command
+
+included:
+  - "Tekken8 Frame Data"
+
+excluded:
+  - ".build"
+  - "DerivedData"
+  - "SourcePackages"
+  - "Tekken8 Frame Data/TK8.xcodeproj"
+
+blanket_disable_command:
+  severity: error
+
+final_test_case:
+  severity: error
+
+invalid_swiftlint_command:
+  severity: error
+
+non_overridable_class_declaration:
+  severity: error
+  final_class_modifier: static
+
+redundant_final:
+  severity: error
+
+static_over_final_class:
+  severity: error
+
+superfluous_disable_command:
+  severity: error
+
+custom_rules:
+  non_final_class:
+    name: "Final Class"
+    regex: |-
+      (?x)
+      (?<![.`]) \bclass\b
+      # Skip final declarations even when their modifiers span multiple lines.
+      (?<!
+        (?: \A | [\r\n;{}] ) [\x20\t]{0,80}
+        (?: (?: public|package|internal|fileprivate|private|nonisolated ) \s{1,32}
+          | @[\w.]{1,64} (?: \([^\r\n]{0,160}\) )? \s{1,32}
+          | /\* (?: [^*] | \*(?!/) ){0,120} \*/ [\x20\t]{0,32} ){0,6}
+        final\b
+        (?: \s
+          | /\* (?: [^*] | \*(?!/) ){0,120} \*/ | //[^\r\n]{0,120}[\r\n]
+          | \b(?: public|package|internal|fileprivate|private|nonisolated )\b
+          | @[\w.]{1,64} (?: \([^\r\n]{0,160}\) )? ){1,24}
+        class
+      )
+      # A class declaration has a name followed by inheritance, generics, or a body.
+      (?= (?: \s | /\* .*? \*/ | //[^\r\n]* )++
+          (?: `[^`]+` | [\p{L}\p{Nl}\p{So}_][\p{L}\p{N}\p{M}\p{So}\p{Pc}\u200D]* )
+          (?: \s | /\* .*? \*/ | //[^\r\n]* )*+
+          [:{<] )
+    excluded_match_kinds:
+      - comment
+      - doccomment
+      - string
+    message: "상속이 필요한 기본 클래스가 아니면 `final class`를 사용하세요. 의도적인 기본 클래스는 `// swiftlint:disable:next non_final_class`와 사유를 남기세요."
+    severity: error

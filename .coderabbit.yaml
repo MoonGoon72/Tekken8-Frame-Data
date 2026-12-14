@@ -15,7 +15,8 @@ reviews:
     auto_incremental_review: false
   tools:
     swiftlint:
-      enabled: false
+      enabled: true
+      config_file: ".swiftlint.yml"
     gitleaks:
       enabled: true
     shellcheck:

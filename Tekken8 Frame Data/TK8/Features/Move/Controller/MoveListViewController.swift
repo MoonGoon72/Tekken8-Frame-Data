@@ -32,6 +32,7 @@ final class MoveListViewController: BaseViewController {
     private var pendingDetailMoves: [LocalizedMove]?
     private var detailReturnOffset: CGPoint?
     private var appliedMoveCount = 0
+    private var nativeAdAnchors: [MoveListItem: Int] = [:]
     
     private let character: Character
     
@@ -84,6 +85,7 @@ final class MoveListViewController: BaseViewController {
         }
         logInitialDisplayIfNeeded()
         nativeAdLoader?.load(placements: Self.nativeAdPlacements(moveCount: moveListViewModel.filtered.count), from: self)
+        recordVisibleNativeAdAnchors()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
@@ -274,10 +276,12 @@ private extension MoveListViewController {
         }
         var snapshot = Snapshot()
         let orderSections = orderedSections(from: moves)
-        let availableNativeAdPlacements = Set(Self.nativeAdPlacements(moveCount: moves.count).filter {
+        let candidatePlacements = nativeAdLoader == nil ? [] : Self.nativeAdPlacements(moveCount: moves.count)
+        let availableNativeAdPlacements = Set(candidatePlacements.filter {
             nativeAdLoader?.nativeAd(for: $0) != nil
         })
         var displayedMoveCount = 0
+        var anchors: [MoveListItem: Int] = [:]
 
         for section in orderSections {
             let items = moves
@@ -286,6 +290,9 @@ private extension MoveListViewController {
                 .map(MoveListItem.move)
 
             let sectionEndCount = displayedMoveCount + items.count
+            for placement in candidatePlacements where displayedMoveCount < placement && placement <= sectionEndCount {
+                anchors[items[placement - displayedMoveCount - 1]] = placement
+            }
             let placements = availableNativeAdPlacements.filter {
                 displayedMoveCount < $0 && $0 <= sectionEndCount
             }.sorted()
@@ -321,6 +328,7 @@ private extension MoveListViewController {
         })
         moveListView.setHeaderlessSectionIndexes(headerlessIndexes)
         let attemptID = searchAnalyticsTracker.attemptID
+        nativeAdAnchors = anchors
         dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
             guard let self else { return }
             if let offset = self.detailReturnOffset {
@@ -331,10 +339,22 @@ private extension MoveListViewController {
             self.appliedMoveCount = moves.count
             self.searchAnalyticsTracker.resultsApplied(count: moves.count, for: attemptID)
             self.logInitialDisplayIfNeeded()
+            self.recordVisibleNativeAdAnchors()
         }
         if isScreenVisible {
             nativeAdLoader?.load(placements: Self.nativeAdPlacements(moveCount: moves.count), from: self)
         }
+    }
+
+    private func recordVisibleNativeAdAnchors() {
+        moveListView.moveCollectionView.indexPathsForVisibleItems.forEach(recordNativeAdAnchor)
+    }
+
+    private func recordNativeAdAnchor(at indexPath: IndexPath) {
+        guard isScreenVisible, !isPresentingVideoPlayer,
+              let item = dataSource?.itemIdentifier(for: indexPath),
+              let placement = nativeAdAnchors[item] else { return }
+        nativeAdLoader?.recordAnchorDisplayed(at: placement)
     }
 
     func logInitialDisplayIfNeeded() {
@@ -404,6 +424,10 @@ extension MoveListViewController {
 
 // MARK: - UICollectionViewDelegate Conformance
 extension MoveListViewController: UICollectionViewDelegate {
+    func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        recordNativeAdAnchor(at: indexPath)
+    }
+
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         guard !isPresentingVideoPlayer,
               let item = dataSource?.itemIdentifier(for: indexPath),

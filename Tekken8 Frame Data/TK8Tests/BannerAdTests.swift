@@ -132,6 +132,28 @@ final class BannerAdConfigurationTests: XCTestCase {
                         "ad_placement": .string("move_list"), "ad_error_code": .integer(2)]))
     }
 
+    func testNativeMoveAdDeliveryRecordsFirstReachAndCountsOnlyUnreachedLoadedPlacements() {
+        var delivery = NativeMoveAdDelivery()
+
+        XCTAssertEqual(delivery.anchorDisplayed(at: 4, isReady: true, isLoading: false), .ready)
+        XCTAssertEqual(delivery.anchorDisplayed(at: 24, isReady: false, isLoading: true), .pending)
+        XCTAssertNil(delivery.anchorDisplayed(at: 24, isReady: true, isLoading: false))
+        XCTAssertEqual(delivery.anchorDisplayed(at: 44, isReady: false, isLoading: false), .unavailable)
+        XCTAssertEqual(delivery.finish(keeping: [4], loaded: [4, 24, 64, 84]), 2)
+        XCTAssertNil(delivery.anchorDisplayed(at: 4, isReady: true, isLoading: false))
+        XCTAssertEqual(delivery.anchorDisplayed(at: 24, isReady: true, isLoading: false), .ready)
+        XCTAssertEqual(delivery.finish(keeping: [], loaded: [4, 24]), 0)
+        XCTAssertEqual(delivery.anchorDisplayed(at: 4, isReady: true, isLoading: false), .ready)
+    }
+
+    func testNativeMoveAdDeliveryEventContainsOnlyPlacementOutcomeAndCount() {
+        XCTAssertEqual(TK8AnalyticsEvent.nativeMoveAdDelivery(.loadedUnreached, count: 2),
+                       TK8AnalyticsEvent(name: "native_move_ad_delivery", parameters: [
+                        "ad_placement": .string("move_list"),
+                        "delivery_outcome": .string("loaded_unreached"),
+                        "placement_count": .integer(2)]))
+    }
+
     private func makeConfiguration(debug: Bool, testing: Bool) -> BannerAdConfiguration {
         BannerAdConfiguration(isDebug: debug, isTesting: testing,
             appID: "ca-app-pub-1234567890123456~1234567890",

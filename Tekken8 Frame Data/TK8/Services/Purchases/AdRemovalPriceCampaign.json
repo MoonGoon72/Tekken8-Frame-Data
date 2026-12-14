@@ -1,8 +1,8 @@
 {
   "id": "ad-removal-price-reduction-1",
-  "enabled": false,
-  "startsAt": null,
-  "endsAt": null,
+  "enabled": true,
+  "startsAt": "2026-12-03T00:00:00+09:00",
+  "endsAt": "2026-12-17T00:00:00+09:00",
   "storefronts": {
     "KOR": {
       "currencyCode": "KRW",

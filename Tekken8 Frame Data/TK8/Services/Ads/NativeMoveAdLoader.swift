@@ -16,6 +16,7 @@ final class NativeMoveAdLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelega
     private var foregroundSubscription: AnyCancellable?
     private var adsAreAllowed = false
     private var requestGeneration = 0
+    private var delivery = NativeMoveAdDelivery()
 
     private(set) var nativeAds: [Int: NativeAd] = [:] {
         didSet { onAdsChanged?() }
@@ -68,7 +69,18 @@ final class NativeMoveAdLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelega
 
     func nativeAd(for placement: Int) -> NativeAd? { nativeAds[placement] }
 
+    func recordAnchorDisplayed(at placement: Int) {
+        guard adsAreAllowed, requestedPlacements.contains(placement),
+              let outcome = delivery.anchorDisplayed(
+                at: placement,
+                isReady: nativeAds[placement] != nil,
+                isLoading: loadingPlacements.contains(placement)
+              ) else { return }
+        analytics.log(.nativeMoveAdDelivery(outcome))
+    }
+
     func reset() {
+        finishDelivery(keeping: [])
         requestGeneration += 1
         requestedPlacements.removeAll()
         controller = nil
@@ -111,7 +123,15 @@ final class NativeMoveAdLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelega
         loadingPlacements.remove(placement)
     }
 
+    private func finishDelivery(keeping placements: Set<Int>) {
+        let count = delivery.finish(keeping: placements, loaded: Set(nativeAds.keys))
+        if count > 0 {
+            analytics.log(.nativeMoveAdDelivery(.loadedUnreached, count: count))
+        }
+    }
+
     private func removeStalePlacements(keeping placements: Set<Int>) {
+        finishDelivery(keeping: placements)
         let staleNativeAds = nativeAds.filter { !placements.contains($0.key) }
         staleNativeAds.values.forEach { $0.delegate = nil }
         if !staleNativeAds.isEmpty {
@@ -132,6 +152,7 @@ final class NativeMoveAdLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelega
     private func updateAdState(enabled: Bool, consent: Bool) {
         let allowed = enabled && consent
         if !enabled || (adsAreAllowed && !allowed) {
+            delivery = NativeMoveAdDelivery()
             requestGeneration += 1
             nativeAds.values.forEach { $0.delegate = nil }
             nativeAds.removeAll()
@@ -146,5 +167,28 @@ final class NativeMoveAdLoader: NSObject, NativeAdLoaderDelegate, NativeAdDelega
         guard enabled, changed || !consent,
               let controller, controller.viewIfLoaded?.window != nil else { return }
         load(placements: requestedPlacements, from: controller)
+    }
+}
+
+struct NativeMoveAdDelivery {
+    enum Outcome: String {
+        case ready
+        case pending
+        case unavailable
+        case loadedUnreached = "loaded_unreached"
+    }
+
+    private var reached = Set<Int>()
+
+    mutating func anchorDisplayed(at placement: Int, isReady: Bool, isLoading: Bool) -> Outcome? {
+        guard reached.insert(placement).inserted else { return nil }
+        if isReady { return .ready }
+        return isLoading ? .pending : .unavailable
+    }
+
+    mutating func finish(keeping placements: Set<Int>, loaded: Set<Int>) -> Int {
+        let unreached = loaded.subtracting(placements).subtracting(reached).count
+        reached.formIntersection(placements)
+        return unreached
     }
 }

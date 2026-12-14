@@ -42,6 +42,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         window.rootViewController = UINavigationController(rootViewController: container.makeCharacterListViewController())
+        container.startCloudSyncIfNeeded()
 
         self.window = window
         window.makeKeyAndVisible()

@@ -9,13 +9,27 @@ import Foundation
 final class MemoViewModel: ObservableObject {
     @Published private(set) var filteredMemos: [Memo] = []
     private(set) var memos: [Memo] = []
+    private let remoteRefreshSubject = PassthroughSubject<[Memo], Never>()
+    var remoteRefreshPublisher: AnyPublisher<[Memo], Never> { remoteRefreshSubject.eraseToAnyPublisher() }
     private let memoRepository: MemoRepository
     private let memoBackupCodec: MemoBackupCodec
     private var searchKeyword = ""
+    private var syncSubscription: AnyCancellable?
 
-    init(memoRepository: MemoRepository, memoBackupCodec: MemoBackupCodec = MemoBackupCodec()) {
+    init(
+        memoRepository: MemoRepository,
+        memoBackupCodec: MemoBackupCodec = MemoBackupCodec(),
+        remoteChangesPublisher: AnyPublisher<Void, Never>? = nil
+    ) {
         self.memoRepository = memoRepository
         self.memoBackupCodec = memoBackupCodec
+        self.syncSubscription = remoteChangesPublisher?
+            .sink { [weak self] in
+                guard let self else { return }
+                if (try? self.fetch()) != nil {
+                    self.remoteRefreshSubject.send(self.memos)
+                }
+            }
     }
 
     // MARK: CRUD methods
@@ -23,6 +37,10 @@ final class MemoViewModel: ObservableObject {
     func fetch() throws {
         memos = try memoRepository.fetchMemos()
         applyFilter()
+    }
+
+    func latestMemo(id: UUID) throws -> Memo? {
+        try memoRepository.fetchMemos().first { $0.id == id }
     }
 
     func create(character: String, title: String, body: String, isPinned: Bool, onPersisted: (Memo) -> Void = { _ in }) throws {

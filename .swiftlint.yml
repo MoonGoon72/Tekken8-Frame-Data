@@ -42,8 +42,27 @@ superfluous_disable_command:
 custom_rules:
   non_final_class:
     name: "Final Class"
-    regex: '(?:^|[;{])[ \t]*(?:(?:@[A-Za-z_][A-Za-z0-9_]*(?:\((?:[^()]|\([^()]*\))*\))?|public|package|internal|fileprivate|private|nonisolated)[ \t]+)*(class)[ \t]+(?!(?:func|var|let|subscript|typealias|override|final|static|open|public|package|internal|fileprivate|private|nonisolated|dynamic|optional|where)\b|@)(?:[A-Za-z_]|`[^`]+`)'
-    capture_group: 1
+    regex: |-
+      (?x)
+      (?<![.`]) \bclass\b
+      # Skip final declarations even when their modifiers span multiple lines.
+      (?<!
+        (?: \A | [\r\n;{}] ) [\x20\t]{0,80}
+        (?: (?: public|package|internal|fileprivate|private|nonisolated ) \s{1,32}
+          | @[\w.]{1,64} (?: \([^\r\n]{0,160}\) )? \s{1,32}
+          | /\* (?: [^*] | \*(?!/) ){0,120} \*/ [\x20\t]{0,32} ){0,6}
+        final\b
+        (?: \s
+          | /\* (?: [^*] | \*(?!/) ){0,120} \*/ | //[^\r\n]{0,120}[\r\n]
+          | \b(?: public|package|internal|fileprivate|private|nonisolated )\b
+          | @[\w.]{1,64} (?: \([^\r\n]{0,160}\) )? ){1,24}
+        class
+      )
+      # A class declaration has a name followed by inheritance, generics, or a body.
+      (?= (?: \s | /\* .*? \*/ | //[^\r\n]* )++
+          (?: `[^`]+` | [\p{L}\p{Nl}\p{So}_][\p{L}\p{N}\p{M}\p{So}\p{Pc}\u200D]* )
+          (?: \s | /\* .*? \*/ | //[^\r\n]* )*+
+          [:{<] )
     excluded_match_kinds:
       - comment
       - doccomment

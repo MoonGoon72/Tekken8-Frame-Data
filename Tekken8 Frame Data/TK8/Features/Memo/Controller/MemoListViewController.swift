@@ -223,23 +223,31 @@ final class MemoListViewController: BaseViewController {
 
     func confirmSwipeDelete(_ memo: Memo) {
         animateNextSnapshot = true
+        var didDelete = false
+        defer { composeRightBarButtons() }
         do {
-            try memoViewModel.delete(memos: [memo]) { draftStore.remove(id: $0.id) }
-            composeRightBarButtons()
+            try memoViewModel.delete(memos: [memo]) {
+                didDelete = true
+                draftStore.remove(id: $0.id)
+            }
         } catch {
+            guard !didDelete else { return }
             animateNextSnapshot = false
-            composeRightBarButtons()
             presentAlert(title: "Delete Failed".localized(), message: "Unable to delete memo.".localized())
         }
     }
 
     @discardableResult
     func togglePin(for memo: Memo) -> Bool {
-        var updatedMemo = memo
-        updatedMemo.isPinned.toggle()
         do {
-            let saved = try memoViewModel.update(memo: updatedMemo)
-            return saved != nil
+            guard var latest = try memoViewModel.latestMemo(id: memo.id) else { return false }
+            let requestedPin = !memo.isPinned
+            if latest.isPinned == requestedPin {
+                try memoViewModel.fetch()
+                return true
+            }
+            latest.isPinned = requestedPin
+            return try memoViewModel.update(memo: latest) != nil
         } catch {
             presentAlert(title: "Could not save memo".localized(), message: "Unable to update memo.".localized())
             return false

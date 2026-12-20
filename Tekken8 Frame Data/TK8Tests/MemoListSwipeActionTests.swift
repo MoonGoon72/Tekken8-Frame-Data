@@ -61,6 +61,74 @@ final class MemoListSwipeActionTests: XCTestCase {
         XCTAssertTrue(drafts.drafts.isEmpty)
     }
 
+    func test_confirmSwipeDeleteRefreshFailureDoesNotReportDeleteFailure() async throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Paul", title: "Punish", body: "Notes", isPinned: false)
+        let viewModel = MemoViewModel(memoRepository: repository)
+        let (list, _, window) = try await makeLoadedList(viewModel: viewModel)
+        defer { window.isHidden = true }
+
+        repository.fetchError = CocoaError(.fileReadUnknown)
+        list.confirmSwipeDelete(memo)
+
+        XCTAssertTrue(repository.memos.isEmpty)
+        XCTAssertTrue(viewModel.filteredMemos.isEmpty)
+        XCTAssertNil(presentedAlert(from: list))
+    }
+
+    func test_pinPreservesLatestStoredContentAndUsesDisplayedAction() async throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Paul", title: "Old", body: "Notes", isPinned: false)
+        let (list, _, window) = try await makeLoadedList(repository: repository)
+        defer { window.isHidden = true }
+
+        var latest = memo
+        latest.title = "New"
+        latest.body = "Updated notes"
+        latest.characterName = "Jin"
+        latest.updatedAt = memo.updatedAt.addingTimeInterval(60)
+        repository.memos = [latest]
+
+        XCTAssertTrue(list.togglePin(for: memo))
+        latest.isPinned = true
+        XCTAssertEqual(repository.memos, [latest])
+        XCTAssertTrue(list.togglePin(for: memo))
+        XCTAssertEqual(repository.memos, [latest])
+    }
+
+    func test_pinAlreadyAppliedRemotelyRefreshesListWithoutWriting() async throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Paul", title: "Old", body: "Notes", isPinned: false)
+        let viewModel = MemoViewModel(memoRepository: repository)
+        let (list, _, window) = try await makeLoadedList(viewModel: viewModel)
+        defer { window.isHidden = true }
+
+        var remote = memo
+        remote.isPinned = true
+        remote.title = "Remote"
+        repository.memos = [remote]
+
+        XCTAssertTrue(list.togglePin(for: memo))
+        XCTAssertEqual(repository.updateCallCount, 0)
+        XCTAssertEqual(viewModel.filteredMemos, [remote])
+    }
+
+    func test_pinSkipsWriteWhenLatestMemoIsMissingOrUnreadable() async throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Paul", title: "Old", body: "Notes", isPinned: false)
+        let (list, _, window) = try await makeLoadedList(repository: repository)
+        defer { window.isHidden = true }
+
+        repository.memos = []
+        XCTAssertFalse(list.togglePin(for: memo))
+        repository.memos = [memo]
+        repository.fetchError = CocoaError(.fileReadUnknown)
+        XCTAssertFalse(list.togglePin(for: memo))
+        XCTAssertEqual(repository.updateCallCount, 0)
+        let alert = try await awaitAlert(on: list)
+        await dismissAlert(alert)
+    }
+
     func test_confirmSwipeDeleteFailureShowsErrorAlert() async throws {
         let repository = MockMemoRepository()
         let memo = try repository.save(character: "Paul", title: "Deathfist", body: "Deathfist\n-17", isPinned: false)

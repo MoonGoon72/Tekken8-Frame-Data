@@ -602,7 +602,7 @@ private extension MemoListViewController {
             cell.setEditing(self?.isEditing ?? false, animated: false)
             return cell
         })
-        dataSource?.supplementaryViewProvider = {
+        dataSource?.supplementaryViewProvider = { [weak self]
             collectionView,
             kind,
             indexPath in
@@ -612,7 +612,7 @@ private extension MemoListViewController {
                 for: indexPath
             ) as? MemoSectionHeaderView
 
-            let section = self.dataSource?.snapshot().sectionIdentifiers[indexPath.section]
+            let section = self?.dataSource?.snapshot().sectionIdentifiers[indexPath.section]
             header?.configure(section: section ?? .general)
             return header
         }

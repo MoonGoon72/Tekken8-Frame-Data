@@ -409,14 +409,53 @@ final class AdRemovalPurchaseTests: XCTestCase {
         controller.loadViewIfNeeded()
         let table = (controller.view as! SettingTableView).tableView
         XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 0), 1)
-        XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 1), 2)
+        XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 1), 3)
         let cell = controller.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
         let content = cell.contentConfiguration as! UIListContentConfiguration
-        XCTAssertEqual(content.text, "Ad removal".localized())
-        XCTAssertEqual(content.secondaryText, "Ads removed".localized())
+        XCTAssertEqual(content.text, "TK8 Pro".localized())
+        XCTAssertEqual(content.secondaryText, "Active · Ads removed & iCloud sync".localized())
         controller.tableView(table, didSelectRowAt: IndexPath(row: 0, section: 1))
         XCTAssertTrue(navigation.topViewController is PurchaseNoticeViewController)
         XCTAssertEqual(store.purchaseCount, 0)
+    }
+
+    func testPurchaseScreenDisplaysBothTK8ProBenefitsAndRefundPreservesLocalMemos() async throws {
+        let model = SettingsPurchaseViewModel(purchases: service)
+        await model.prepare()
+        let controller = PurchaseNoticeViewController(viewModel: model) { _ in }
+        controller.loadViewIfNeeded()
+
+        XCTAssertEqual(controller.title, "TK8 Pro".localized())
+        let adsBenefit = try XCTUnwrap(purchaseDescendants(controller.view).first {
+            $0.accessibilityIdentifier == "tk8_pro_benefit_ads"
+        })
+        let icloudBenefit = try XCTUnwrap(purchaseDescendants(controller.view).first {
+            $0.accessibilityIdentifier == "tk8_pro_benefit_icloud"
+        })
+        XCTAssertFalse(adsBenefit.isHidden)
+        XCTAssertFalse(icloudBenefit.isHidden)
+
+        let buy = try XCTUnwrap(purchaseDescendants(controller.view).first {
+            $0.accessibilityIdentifier == "ad_removal_buy"
+        } as? UIButton)
+        XCTAssertTrue(buy.configuration?.title?.contains("TK8 Pro") == true)
+        XCTAssertTrue(buy.configuration?.title?.contains("$2.99") == true)
+
+        let details = PurchaseInformationViewController { _ in }
+        details.loadViewIfNeeded()
+        let detailTexts = purchaseDescendants(details.view).compactMap { ($0 as? UILabel)?.text }
+        XCTAssertTrue(detailTexts.contains { $0.contains("iCloud") })
+        XCTAssertTrue(detailTexts.contains {
+            $0.contains("remain intact") || $0.contains("삭제되지 않고 그대로 유지")
+        })
+
+        await model.restore()
+        XCTAssertEqual(model.message, "No TK8 Pro purchase was found for this Apple Account.".localized())
+        await model.buy()
+        XCTAssertEqual(model.message, "TK8 Pro is now active. Ads have been removed and iCloud memo sync is available.".localized())
+        store.entitlement = .adFree
+        await model.restore()
+        XCTAssertEqual(model.message, "Your TK8 Pro purchase has been restored.".localized())
     }
 
     private func purchaseDescendants(_ view: UIView) -> [UIView] {
@@ -579,7 +618,7 @@ final class AdRemovalPurchaseTests: XCTestCase {
             table.layoutIfNeeded()
             XCTAssertEqual(table.numberOfSections, 2)
             XCTAssertEqual(table.numberOfRows(inSection: 0), 1)
-            XCTAssertEqual(table.numberOfRows(inSection: 1), 2)
+            XCTAssertEqual(table.numberOfRows(inSection: 1), 3)
             XCTAssertTrue(table.isScrollEnabled)
             if category.isAccessibilityCategory {
                 table.scrollToRow(at: IndexPath(row: 0, section: 1), at: .top, animated: false)
@@ -587,7 +626,7 @@ final class AdRemovalPurchaseTests: XCTestCase {
             }
             let cell = controller.tableView(table, cellForRowAt: IndexPath(row: 0, section: 1))
             let content = cell.contentConfiguration as! UIListContentConfiguration
-            XCTAssertEqual(content.secondaryText, "One-time purchase. No automatic renewal.".localized())
+            XCTAssertEqual(content.secondaryText, "Ad-free & iCloud memo sync · One-time purchase".localized())
             XCTAssertEqual(content.textProperties.numberOfLines, 0)
             XCTAssertEqual(content.secondaryTextProperties.numberOfLines, 0)
             let image = UIGraphicsImageRenderer(bounds: controller.view.bounds).image { _ in

@@ -9,6 +9,7 @@ import CoreData
 final class InMemoryCoreDataManager: CoreDataManageable {
     let context: NSManagedObjectContext
     var saveError: Error?
+    var beforeSave: (() throws -> Void)?
     @MainActor private(set) var frameDataGeneration = 0
     @MainActor var isReplacingFrameData = false
 
@@ -33,6 +34,7 @@ final class InMemoryCoreDataManager: CoreDataManageable {
     }
 
     func saveContext() throws {
+        try beforeSave?()
         if let saveError { throw saveError }
         if context.hasChanges { try context.save() }
     }

@@ -7,7 +7,7 @@ import Combine
 import Foundation
 import UIKit
 
-final class MemoCollectionViewCell: UICollectionViewCell, ReuseIdentifiable {
+final class MemoCollectionViewCell: UICollectionViewListCell, ReuseIdentifiable {
 
     // MARK: Regarding editing
 
@@ -43,23 +43,35 @@ final class MemoCollectionViewCell: UICollectionViewCell, ReuseIdentifiable {
         stackView.spacing = 3
         return stackView
     }()
+    private let headerStackView: UIStackView = {
+        let stackView = UIStackView()
+        stackView.axis = .horizontal
+        stackView.alignment = .firstBaseline
+        stackView.spacing = 8
+        return stackView
+    }()
     private let title: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 16, weight: .semibold)
+        label.font = UIFontMetrics(forTextStyle: .headline).scaledFont(for: .systemFont(ofSize: 16, weight: .semibold))
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = .tkPrimaryText
         return label
     }()
     private let body: UILabel = {
         let label = UILabel()
         label.numberOfLines = 1
-        label.font = .systemFont(ofSize: 13)
+        label.font = UIFontMetrics(forTextStyle: .footnote).scaledFont(for: .systemFont(ofSize: 13))
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = UIColor.tkSecondaryText
         return label
     }()
     private let updatedAt: UILabel = {
         let label = UILabel()
-        label.font = .systemFont(ofSize: 11)
+        label.font = UIFontMetrics(forTextStyle: .caption2).scaledFont(for: .systemFont(ofSize: 11))
+        label.adjustsFontForContentSizeCategory = true
         label.textColor = UIColor.tkSecondaryText
+        label.setContentHuggingPriority(.required, for: .horizontal)
+        label.setContentCompressionResistancePriority(.required, for: .horizontal)
         return label
     }()
 
@@ -148,6 +160,9 @@ final class MemoCollectionViewCell: UICollectionViewCell, ReuseIdentifiable {
     }
 
     private func setupStyles() {
+        automaticallyUpdatesBackgroundConfiguration = false
+        automaticallyUpdatesContentConfiguration = false
+        backgroundConfiguration = .clear()
         contentView.backgroundColor = UIColor.tkSurface
         contentView.layer.cornerRadius = 14
         contentView.layer.borderWidth = 0.5
@@ -162,9 +177,11 @@ final class MemoCollectionViewCell: UICollectionViewCell, ReuseIdentifiable {
         contentView.addSubview(wrapperView)
         wrapperView.addSubview(iconView)
         wrapperView.addSubview(contentStackView)
-        wrapperView.addSubview(updatedAt)
 
-        contentStackView.addArrangedSubview(title)
+        headerStackView.addArrangedSubview(title)
+        headerStackView.addArrangedSubview(updatedAt)
+
+        contentStackView.addArrangedSubview(headerStackView)
         contentStackView.addArrangedSubview(body)
     }
 
@@ -174,9 +191,10 @@ final class MemoCollectionViewCell: UICollectionViewCell, ReuseIdentifiable {
         wrapperView.translatesAutoresizingMaskIntoConstraints = false
         iconView.translatesAutoresizingMaskIntoConstraints = false
         contentStackView.translatesAutoresizingMaskIntoConstraints = false
-        updatedAt.translatesAutoresizingMaskIntoConstraints = false
 
         checkmarkWidthConstraint = checkmarkContainer.widthAnchor.constraint(equalToConstant: 0)
+        let minHeight = wrapperView.heightAnchor.constraint(greaterThanOrEqualToConstant: 78)
+        minHeight.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
             // CheckmarkContainer: 좌측, 세로 꽉 참
@@ -194,21 +212,22 @@ final class MemoCollectionViewCell: UICollectionViewCell, ReuseIdentifiable {
             wrapperView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             wrapperView.topAnchor.constraint(equalTo: contentView.topAnchor),
             wrapperView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            minHeight,
 
             // Icon
             iconView.leadingAnchor.constraint(equalTo: wrapperView.leadingAnchor, constant: 16),
             iconView.centerYAnchor.constraint(equalTo: wrapperView.centerYAnchor),
+            iconView.topAnchor.constraint(greaterThanOrEqualTo: wrapperView.topAnchor, constant: 16),
+            iconView.bottomAnchor.constraint(lessThanOrEqualTo: wrapperView.bottomAnchor, constant: -16),
             iconView.widthAnchor.constraint(equalToConstant: 44),
             iconView.heightAnchor.constraint(equalTo: iconView.widthAnchor),
 
-            // UpdateAt
-            updatedAt.topAnchor.constraint(equalTo: wrapperView.topAnchor, constant: 14),
-            updatedAt.trailingAnchor.constraint(equalTo: contentStackView.trailingAnchor, constant: -16),
-
             // Content Stack
             contentStackView.centerYAnchor.constraint(equalTo: wrapperView.centerYAnchor),
+            contentStackView.topAnchor.constraint(greaterThanOrEqualTo: wrapperView.topAnchor, constant: 14),
+            contentStackView.bottomAnchor.constraint(lessThanOrEqualTo: wrapperView.bottomAnchor, constant: -14),
             contentStackView.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 12),
-            contentStackView.trailingAnchor.constraint(equalTo: wrapperView.trailingAnchor, constant: -8),
+            contentStackView.trailingAnchor.constraint(equalTo: wrapperView.trailingAnchor, constant: -16),
         ])
     }
 }

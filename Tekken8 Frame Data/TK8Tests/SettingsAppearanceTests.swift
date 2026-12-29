@@ -33,7 +33,7 @@ final class SettingsAppearanceTests: XCTestCase {
         let table = (controller.view as! SettingTableView).tableView
         XCTAssertEqual(controller.numberOfSections(in: table), 2)
         XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 0), 1)
-        XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 1), 2)
+        XCTAssertEqual(controller.tableView(table, numberOfRowsInSection: 1), 3)
         let themeCell = controller.tableView(table, cellForRowAt: IndexPath(row: 0, section: 0))
         XCTAssertEqual((themeCell.contentConfiguration as? UIListContentConfiguration)?.secondaryText, AppTheme.dark.title)
         let footer = controller.tableView(table, viewForFooterInSection: 1)!

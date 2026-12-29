@@ -5,7 +5,7 @@
 
 import Foundation
 
-struct Memo: Hashable {
+struct Memo: Hashable, Sendable {
     let id: UUID
     var characterName: String
     var title: String

@@ -169,6 +169,32 @@ final class AnalyticsTests: XCTestCase {
             TK8AnalyticsEvent.characterSelected(characterID: "jin").name,
             "character_selected"
         )
+
+        let screenEvent = TK8AnalyticsEvent.screenViewed(.memoICloudSettings)
+        XCTAssertEqual(screenEvent.parameters["firebase_screen"], .string("memo_icloud_settings"))
+
+        let upsell = TK8AnalyticsEvent.memoICloudUpsellTapped(source: .memoMenu)
+        XCTAssertEqual(upsell.name, "memo_icloud_upsell_tapped")
+        XCTAssertEqual(upsell.parameters, ["entry_source": .string("memo_menu")])
+
+        let toggled = TK8AnalyticsEvent.memoICloudSyncToggled(enabled: false)
+        XCTAssertEqual(toggled.name, "memo_icloud_sync_toggled")
+        XCTAssertEqual(toggled.parameters, ["enabled": .boolean(false)])
+
+        let failed = TK8AnalyticsEvent.memoICloudSyncFailed(failureCode: .quotaExceeded)
+        XCTAssertEqual(failed.name, "memo_icloud_sync_failed")
+        XCTAssertEqual(failed.parameters, ["failure_code": .string("quota_exceeded")])
+
+        let recoveryScreen = TK8AnalyticsEvent.screenViewed(.memoRecoverySnapshots)
+        XCTAssertEqual(recoveryScreen.parameters["firebase_screen"], .string("memo_recovery_snapshots"))
+
+        let restoredSingle = TK8AnalyticsEvent.memoSnapshotRestored(scope: .single)
+        XCTAssertEqual(restoredSingle.name, "memo_snapshot_restored")
+        XCTAssertEqual(restoredSingle.parameters, ["restore_scope": .string("single")])
+
+        let restoredAll = TK8AnalyticsEvent.memoSnapshotRestored(scope: .all)
+        XCTAssertEqual(restoredAll.name, "memo_snapshot_restored")
+        XCTAssertEqual(restoredAll.parameters, ["restore_scope": .string("all")])
     }
 
     func test_memoSaveDecisionDistinguishesCreateUpdateAndSkippedChanges() {

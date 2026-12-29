@@ -7,7 +7,7 @@
 
 import UIKit
 
-class SceneDelegate: UIResponder, UIWindowSceneDelegate {
+final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private let container = DIContainer()
     private let versionManager: VersionManageable
@@ -42,6 +42,7 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         }
 
         window.rootViewController = UINavigationController(rootViewController: container.makeCharacterListViewController())
+        container.startCloudSyncIfNeeded()
 
         self.window = window
         window.makeKeyAndVisible()

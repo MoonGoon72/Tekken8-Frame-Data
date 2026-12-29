@@ -23,6 +23,11 @@ final class MemoListViewController: BaseViewController {
     private var hasLoadedMemos = false
     private let draftStore: MemoDraftStore
     private var pendingAutosaveFailure: UUID?
+    private var animateNextSnapshot = false
+    private let memoCloudSync: (any MemoCloudSyncing)?
+    private let purchases: (any AdRemovalPurchasing)?
+    var onOpenICloudSyncSettings: (() -> Void)?
+    var onOpenUpgrade: (() -> Void)?
 
     private let makeMemoComposeViewController: MemoComposeFactory
 
@@ -31,6 +36,10 @@ final class MemoListViewController: BaseViewController {
         characterListViewModel: any CharacterSelectable,
         analytics: AnalyticsClient,
         draftStore: MemoDraftStore,
+        memoCloudSync: (any MemoCloudSyncing)? = nil,
+        purchases: (any AdRemovalPurchasing)? = nil,
+        onOpenICloudSyncSettings: (() -> Void)? = nil,
+        onOpenUpgrade: (() -> Void)? = nil,
         makeMemoComposeViewController: @escaping (Memo?, MemoDraft?) -> MemoComposeViewController
     ) {
         self.memoListView = MemoListView()
@@ -39,6 +48,10 @@ final class MemoListViewController: BaseViewController {
         self.characterListViewModel = characterListViewModel
         self.analytics = analytics
         self.draftStore = draftStore
+        self.memoCloudSync = memoCloudSync
+        self.purchases = purchases
+        self.onOpenICloudSyncSettings = onOpenICloudSyncSettings
+        self.onOpenUpgrade = onOpenUpgrade
         searchAnalyticsTracker = SearchAnalyticsTracker(
             scope: .memoList,
             analytics: analytics
@@ -81,6 +94,19 @@ final class MemoListViewController: BaseViewController {
                 self?.updateSnapshot(for: memos)
             }
             .store(in: &subscriptionSet)
+        memoCloudSync?.syncStatePublisher
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.composeRightBarButtons() }
+            }
+            .store(in: &subscriptionSet)
+        purchases?.statePublisher
+            .map(\.entitlement)
+            .removeDuplicates()
+            .sink { [weak self] _ in
+                DispatchQueue.main.async { self?.composeRightBarButtons() }
+            }
+            .store(in: &subscriptionSet)
     }
 
     override func setupDataSource() {
@@ -92,6 +118,12 @@ final class MemoListViewController: BaseViewController {
         super.setupDelegation()
         searchController.delegate = self
         memoListView.collecionViewDelegate(self)
+        memoListView.leadingSwipeActionsProvider = { [weak self] indexPath in
+            self?.leadingSwipeActionsConfiguration(for: indexPath)
+        }
+        memoListView.trailingSwipeActionsProvider = { [weak self] indexPath in
+            self?.trailingSwipeActionsConfiguration(for: indexPath)
+        }
     }
 
     override func setupNavigationBar() {
@@ -176,6 +208,90 @@ final class MemoListViewController: BaseViewController {
         composeRightBarButtons()
     }
 
+    func presentDeleteConfirmation(for memo: Memo) {
+        let alert = UIAlertController(
+            title: "Delete Memo".localized(),
+            message: "Are you sure you want to delete this memo?".localized(),
+            preferredStyle: .alert
+        )
+        alert.addAction(UIAlertAction(title: "Cancel".localized(), style: .cancel))
+        alert.addAction(UIAlertAction(title: "Delete".localized(), style: .destructive) { [weak self] _ in
+            self?.confirmSwipeDelete(memo)
+        })
+        alertPresenter.present(alert, animated: true)
+    }
+
+    func confirmSwipeDelete(_ memo: Memo) {
+        animateNextSnapshot = true
+        var didDelete = false
+        defer { composeRightBarButtons() }
+        do {
+            try memoViewModel.delete(memos: [memo]) {
+                didDelete = true
+                draftStore.remove(id: $0.id)
+            }
+        } catch {
+            guard !didDelete else { return }
+            animateNextSnapshot = false
+            presentAlert(title: "Delete Failed".localized(), message: "Unable to delete memo.".localized())
+        }
+    }
+
+    @discardableResult
+    func togglePin(for memo: Memo) -> Bool {
+        do {
+            guard var latest = try memoViewModel.latestMemo(id: memo.id) else { return false }
+            let requestedPin = !memo.isPinned
+            if latest.isPinned == requestedPin {
+                try memoViewModel.fetch()
+                return true
+            }
+            latest.isPinned = requestedPin
+            return try memoViewModel.update(memo: latest) != nil
+        } catch {
+            presentAlert(title: "Could not save memo".localized(), message: "Unable to update memo.".localized())
+            return false
+        }
+    }
+
+    func leadingSwipeActionsConfiguration(for indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard !isEditing, let memo = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+        let title = memo.isPinned ? "Unpin".localized() : "Pin".localized()
+        let imageName = memo.isPinned ? "pin.slash.fill" : "pin.fill"
+        let action = UIContextualAction(style: .normal, title: title) { [weak self] _, _, completionHandler in
+            guard let self else {
+                completionHandler(false)
+                return
+            }
+            self.animateNextSnapshot = true
+            let succeeded = self.togglePin(for: memo)
+            if !succeeded {
+                self.animateNextSnapshot = false
+            }
+            completionHandler(succeeded)
+        }
+        action.image = UIImage(systemName: imageName)
+        action.backgroundColor = .tkWarning
+
+        let configuration = UISwipeActionsConfiguration(actions: [action])
+        configuration.performsFirstActionWithFullSwipe = true
+        return configuration
+    }
+
+    func trailingSwipeActionsConfiguration(for indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard !isEditing, let memo = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+        let action = UIContextualAction(style: .destructive, title: "Delete".localized()) { [weak self] _, _, completionHandler in
+            completionHandler(false)
+            self?.presentDeleteConfirmation(for: memo)
+        }
+        action.image = UIImage(systemName: "trash")
+        action.backgroundColor = .systemRed
+
+        let configuration = UISwipeActionsConfiguration(actions: [action])
+        configuration.performsFirstActionWithFullSwipe = false
+        return configuration
+    }
+
     @objc private func doneButtonTapped() {
         memoListView.collectionView.indexPathsForSelectedItems?.forEach {
             memoListView.collectionView.deselectItem(at: $0, animated: true)
@@ -255,6 +371,13 @@ final class MemoListViewController: BaseViewController {
             let items = [exportAllMemos, importMemos, multiSelect]
             return items
         }()
+        let menuChildren: [UIMenuElement] = {
+            var elements: [UIMenuElement] = menuItems
+            if let syncMenu = makeICloudSyncMenuSection() {
+                elements.append(syncMenu)
+            }
+            return elements
+        }()
         let composeButton = UIBarButtonItem(
             image: UIImage(systemName: "square.and.pencil"),
             style: .plain,
@@ -264,8 +387,9 @@ final class MemoListViewController: BaseViewController {
         composeButton.accessibilityIdentifier = "memo.list.compose"
         let ellipsisButton = UIBarButtonItem(
             image: UIImage(systemName: "ellipsis"),
-            menu: UIMenu(options: .displayInline, children: menuItems)
+            menu: UIMenu(options: .displayInline, children: menuChildren)
         )
+        ellipsisButton.accessibilityIdentifier = "memo.list.more"
         let doneButton = UIBarButtonItem(
             image: UIImage(systemName: "checkmark.circle"),
             style: .plain,
@@ -294,6 +418,56 @@ final class MemoListViewController: BaseViewController {
                 buttons.insert(draftsButton, at: 1)
             }
             navigationItem.rightBarButtonItems = buttons
+        }
+    }
+
+    private func makeICloudSyncMenuSection() -> UIMenu? {
+        guard let memoCloudSync else { return nil }
+        if purchases?.state.entitlement == .adFree {
+            let statusText = memoSyncMenuStatusText(for: memoCloudSync.syncState)
+            let canManualSync = memoCloudSync.isUserSyncEnabled && memoCloudSync.syncState != .syncing
+            let syncNow = UIAction(
+                title: "Sync Now".localized(),
+                image: UIImage(systemName: "arrow.triangle.2.circlepath"),
+                attributes: canManualSync ? [] : .disabled
+            ) { [weak self] _ in
+                Task { await self?.memoCloudSync?.syncNow() }
+            }
+            let syncSettings = UIAction(
+                title: "iCloud Sync Settings".localized(),
+                image: UIImage(systemName: "icloud")
+            ) { [weak self] _ in
+                self?.onOpenICloudSyncSettings?()
+            }
+            return UIMenu(
+                title: String(format: "iCloud Sync · %@".localized(), statusText),
+                options: .displayInline,
+                children: [syncNow, syncSettings]
+            )
+        } else {
+            let locked = UIAction(
+                title: "iCloud Memo Sync (TK8 Pro)".localized(),
+                image: UIImage(systemName: "lock.icloud")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.analytics.log(.memoICloudUpsellTapped(source: .memoMenu))
+                self.onOpenUpgrade?()
+            }
+            return UIMenu(options: .displayInline, children: [locked])
+        }
+    }
+
+    private func memoSyncMenuStatusText(for state: MemoCloudSyncState) -> String {
+        switch state {
+        case .disabled: return "Off".localized()
+        case .locked: return "TK8 Pro".localized()
+        case .syncing: return "Syncing…".localized()
+        case .idle: return "On".localized()
+        case .accountUnavailable: return "iCloud unavailable".localized()
+        case .error(.network): return "Waiting for network".localized()
+        case .error(.quotaExceeded): return "iCloud storage full".localized()
+        case .error(.noAccount): return "iCloud unavailable".localized()
+        case .error(.syncError): return "Attention needed".localized()
         }
     }
 
@@ -351,10 +525,23 @@ final class MemoListViewController: BaseViewController {
         }
     }
 
+    private var alertPresenter: UIViewController {
+        var presenter: UIViewController = self
+        if presenter.presentedViewController == nil,
+           let navPresented = navigationController?.presentedViewController,
+           !navPresented.isBeingDismissed {
+            presenter = navPresented
+        }
+        while let presented = presenter.presentedViewController, !presented.isBeingDismissed {
+            presenter = presented
+        }
+        return presenter
+    }
+
     private func presentAlert(title: String, message: String) {
         let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Accept".localized(), style: .default))
-        present(alert, animated: true)
+        alertPresenter.present(alert, animated: true)
     }
 }
 
@@ -366,6 +553,7 @@ private extension MemoListViewController {
         searchController.automaticallyShowsCancelButton = true
         searchController.searchBar.placeholder = "Search."
         navigationItem.searchController = searchController
+        definesPresentationContext = true
     }
 }
 
@@ -406,15 +594,15 @@ extension MemoListViewController: UISearchResultsUpdating {
 // MARK: - UICollectionViewDiffableDataSource conformance
 private extension MemoListViewController {
     func setupDiffableDataSourece() {
-        dataSource = memoDataSource(collectionView: memoListView.collectionView, cellProvider: { collectionView, indexPath, memo in
+        dataSource = memoDataSource(collectionView: memoListView.collectionView, cellProvider: { [weak self] collectionView, indexPath, memo in
             guard let cell = collectionView.dequeueReusableCell(withReuseIdentifier: MemoCollectionViewCell.reuseIdentifier, for: indexPath) as? MemoCollectionViewCell else {
                 return MemoCollectionViewCell()
             }
-            cell.configure(memo: memo, image: self.characterListViewModel.image(for: memo.characterName))
-            cell.setEditing(self.isEditing, animated: true)
+            cell.configure(memo: memo, image: self?.characterListViewModel.image(for: memo.characterName))
+            cell.setEditing(self?.isEditing ?? false, animated: false)
             return cell
         })
-        dataSource?.supplementaryViewProvider = {
+        dataSource?.supplementaryViewProvider = { [weak self]
             collectionView,
             kind,
             indexPath in
@@ -424,7 +612,7 @@ private extension MemoListViewController {
                 for: indexPath
             ) as? MemoSectionHeaderView
 
-            let section = self.dataSource?.snapshot().sectionIdentifiers[indexPath.section]
+            let section = self?.dataSource?.snapshot().sectionIdentifiers[indexPath.section]
             header?.configure(section: section ?? .general)
             return header
         }
@@ -442,8 +630,11 @@ private extension MemoListViewController {
         snapshot.appendSections([.general])
         snapshot.appendItems(general, toSection: .general)
 
+        let shouldAnimate = animateNextSnapshot && UIView.areAnimationsEnabled && viewIfLoaded?.window != nil
+        animateNextSnapshot = false
+
         let attemptID = searchAnalyticsTracker.attemptID
-        dataSource?.apply(snapshot, animatingDifferences: false) { [weak self] in
+        dataSource?.apply(snapshot, animatingDifferences: shouldAnimate) { [weak self] in
             self?.searchAnalyticsTracker.resultsApplied(count: memos.count, for: attemptID)
         }
     }
@@ -461,27 +652,21 @@ extension MemoListViewController: UICollectionViewDelegate {
 
     func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
         let cell = cell as? MemoCollectionViewCell
-        cell?.setEditing(isEditing, animated: true)
+        cell?.setEditing(isEditing, animated: false)
     }
 
     func collectionView(_ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
         guard let indexPath = indexPaths.first,
-                var memo = dataSource?.itemIdentifier(for: indexPath) else { return nil }
+              let memo = dataSource?.itemIdentifier(for: indexPath) else { return nil }
 
         let config = UIContextMenuConfiguration(
-            previewProvider: {
-                let previewProvider = self.makeMemoComposeViewController(memo, nil)
-            return previewProvider
-        }) { _ in
+            previewProvider: { [weak self] in
+                self?.makeMemoComposeViewController(memo, nil)
+            }) { _ in
             MemoMenuFactory.menu(isPinned: memo.isPinned) { [weak self] in
                 self?.deleteMemos([memo])
-            } togglePin: {
-                memo.isPinned.toggle()
-                do {
-                    try self.memoViewModel.update(memo: memo)
-                } catch {
-
-                }
+            } togglePin: { [weak self] in
+                self?.togglePin(for: memo)
             }
         }
         return config

@@ -8,6 +8,8 @@
 import Combine
 import UIKit
 
+// 의도적인 상속 기반 공통 ViewController 클래스
+// swiftlint:disable:next non_final_class
 class BaseViewController: UIViewController {
 
     var subscriptionSet: Set<AnyCancellable>

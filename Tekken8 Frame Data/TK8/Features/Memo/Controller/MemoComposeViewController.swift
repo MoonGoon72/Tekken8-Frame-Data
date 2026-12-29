@@ -1,3 +1,4 @@
+import Combine
 import UIKit
 
 final class MemoComposeViewController: BaseViewController {
@@ -64,6 +65,15 @@ final class MemoComposeViewController: BaseViewController {
         }
     }
 
+    override func bindViewModel() {
+        composeViewModel.remoteRefreshPublisher
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] memos in
+                self?.handleRemoteRefresh(memos: memos)
+            }
+            .store(in: &subscriptionSet)
+    }
+
     override func setupNavigationBar() {
         super.setupNavigationBar()
         composeRightBarButtons()
@@ -93,9 +103,21 @@ final class MemoComposeViewController: BaseViewController {
             showSaveError()
         } else if result == .empty {
             showAlert(title: "Enter a memo title or body".localized())
+        } else if result == .emptyAfterMerge {
+            showAlert(
+                title: "Could not merge changes".localized(),
+                message: "Another device cleared the remaining text, leaving the memo empty. Edit the memo before saving.".localized()
+            )
+        } else if result == .deletedRemotely {
+            view.endEditing(true)
+            hasHandledDismissSave = true
+            if navigationController?.topViewController === self {
+                navigationController?.popViewController(animated: true)
+            }
         } else {
             view.endEditing(true)
             memoComposeView.configure(memo: composeViewModel.memo)
+            updateCharacter()
             updateMode()
         }
     }
@@ -112,14 +134,30 @@ final class MemoComposeViewController: BaseViewController {
         showAlert(title: "Could not save memo".localized())
     }
 
-    private func showAlert(title: String) {
-        let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+    private func showAlert(title: String, message: String? = nil) {
+        let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
         alert.addAction(UIAlertAction(title: "Close".localized(), style: .cancel))
         present(alert, animated: true)
     }
 
-    private func updateMode() {
-        memoComposeView.setEditing(composeViewModel.isEditing)
+    private func handleRemoteRefresh(memos: [Memo]) {
+        switch composeViewModel.applyRemoteRefresh(memos: memos) {
+        case .ignored:
+            break
+        case .updatedReadingView:
+            memoComposeView.configure(memo: composeViewModel.memo)
+            updateCharacter()
+            updateMode(resetReadingScrollOffset: false)
+        case .deletedWhileReading:
+            hasHandledDismissSave = true
+            if navigationController?.topViewController === self {
+                navigationController?.popViewController(animated: true)
+            }
+        }
+    }
+
+    private func updateMode(resetReadingScrollOffset: Bool = true) {
+        memoComposeView.setEditing(composeViewModel.isEditing, resetReadingScrollOffset: resetReadingScrollOffset)
         composeRightBarButtons()
     }
 

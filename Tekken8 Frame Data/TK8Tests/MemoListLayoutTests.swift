@@ -12,6 +12,94 @@ final class MemoListLayoutTests: XCTestCase {
         verifyNavigationLayout(itemCount: 10, size: CGSize(width: 393, height: 852))
     }
 
+    func test_selfSizingMemoCellPreservesReadableHeightOnNarrowAndLargeText() throws {
+        let memo = Memo(
+            id: UUID(),
+            characterName: "Jin",
+            title: "Very Long Memo Title That Should Truncate Cleanly Before Overlapping Date",
+            body: "Very Long Memo Title That Should Truncate Cleanly Before Overlapping Date\nFirst line body preview text",
+            isPinned: false,
+            updatedAt: Date()
+        )
+
+        let compactHeight = try measureRenderedCellHeight(
+            memo: memo,
+            size: CGSize(width: 320, height: 568),
+            contentSizeCategory: .large
+        )
+        XCTAssertGreaterThanOrEqual(compactHeight, 78)
+        XCTAssertLessThan(compactHeight, 150)
+
+        let accessibilityHeight = try measureRenderedCellHeight(
+            memo: memo,
+            size: CGSize(width: 320, height: 568),
+            contentSizeCategory: .accessibilityExtraExtraLarge
+        )
+        XCTAssertGreaterThan(accessibilityHeight, compactHeight)
+        XCTAssertTrue(accessibilityHeight.isFinite)
+    }
+
+    private func measureRenderedCellHeight(
+        memo: Memo,
+        size: CGSize,
+        contentSizeCategory: UIContentSizeCategory
+    ) throws -> CGFloat {
+        let list = MemoListView()
+        let collection = list.collectionView
+        let dataSource = UICollectionViewDiffableDataSource<Int, UUID>(collectionView: collection) {
+            collection, indexPath, _ in
+            guard let cell = collection.dequeueReusableCell(
+                withReuseIdentifier: MemoCollectionViewCell.reuseIdentifier,
+                for: indexPath
+            ) as? MemoCollectionViewCell else {
+                return MemoCollectionViewCell()
+            }
+            cell.configure(memo: memo, image: nil)
+            return cell
+        }
+        dataSource.supplementaryViewProvider = { collection, kind, indexPath in
+            collection.dequeueReusableSupplementaryView(
+                ofKind: kind,
+                withReuseIdentifier: MemoSectionHeaderView.reuseIdentifier,
+                for: indexPath
+            )
+        }
+        var snapshot = NSDiffableDataSourceSnapshot<Int, UUID>()
+        snapshot.appendSections([0])
+        snapshot.appendItems([memo.id])
+        dataSource.apply(snapshot, animatingDifferences: false)
+
+        let root = UIViewController()
+        let host = UIViewController()
+        host.view = list
+        root.addChild(host)
+        root.view.addSubview(host.view)
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            host.view.topAnchor.constraint(equalTo: root.view.topAnchor),
+            host.view.leadingAnchor.constraint(equalTo: root.view.leadingAnchor),
+            host.view.trailingAnchor.constraint(equalTo: root.view.trailingAnchor),
+            host.view.bottomAnchor.constraint(equalTo: root.view.bottomAnchor),
+        ])
+        host.didMove(toParent: root)
+        root.setOverrideTraitCollection(
+            UITraitCollection(preferredContentSizeCategory: contentSizeCategory),
+            forChild: host
+        )
+
+        let window = UIWindow(frame: CGRect(origin: .zero, size: size))
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        root.view.layoutIfNeeded()
+        list.layoutIfNeeded()
+        collection.layoutIfNeeded()
+
+        let cell = try XCTUnwrap(collection.cellForItem(at: IndexPath(item: 0, section: 0)) as? MemoCollectionViewCell)
+        return withExtendedLifetime(dataSource) { cell.bounds.height }
+    }
+
     private func verifyNavigationLayout(itemCount: Int, size: CGSize) {
         let list = MemoListView()
         let collection = list.collectionView

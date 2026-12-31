@@ -750,6 +750,24 @@ final class MemoCloudSyncTests: XCTestCase {
         XCTAssertEqual(CloudKitMemoSyncTransport.mapFetchZoneError(CKError(.networkFailure)), .syncFailed(.network))
     }
 
+    func testAutomaticFetchRetryAfterNetworkFailureCommitsOnlySuccessfulCursor() async throws {
+        let gated = GatedMemoCloudSyncTransport()
+        let sync = makeService(transport: gated)
+        preferences.hasCompletedInitialSync = true
+        gated.fetchEvents = [.stateUpdated(Data([1])), .syncFailed(.network)]
+        await sync.reconcileNow()
+        XCTAssertEqual(sync.syncState, .error(.network))
+        XCTAssertNotEqual(preferences.stateSerialization, Data([1]))
+
+        let id = UUID()
+        try storage.upsertPendingChanges([.delete(id)])
+        await gated.deliver(.fetchStarted)
+        await gated.deliver(.stateUpdated(Data([2])))
+        await gated.deliver(.fetchFinished)
+        XCTAssertEqual(preferences.stateSerialization, Data([2]))
+        XCTAssertTrue(gated.scheduled.contains(.delete(id)))
+    }
+
     func testDeleteFailureKeepsOutboxAndCannotBecomeIdleOnSendCompletion() async throws {
         let gated = GatedMemoCloudSyncTransport()
         let sync = makeService(transport: gated)

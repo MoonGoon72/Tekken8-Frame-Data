@@ -30,7 +30,7 @@ final class MemoComposeViewModel {
     private(set) var isEditing: Bool
     var characterName: String
     private(set) var isPinned: Bool
-    var remoteRefreshPublisher: AnyPublisher<[Memo], Never> { memoViewModel.remoteRefreshPublisher }
+    var remoteRefreshPublisher: AnyPublisher<Void, Never> { memoViewModel.remoteRefreshPublisher }
 
     init(
         memoViewModel: MemoViewModel,
@@ -84,10 +84,19 @@ final class MemoComposeViewModel {
         return draftID
     }
 
+    func refreshFromStorage() -> RemoteSyncUpdate {
+        guard let id = memo?.id else { return .ignored }
+        do {
+            let latest = try memoViewModel.latestMemo(id: id)
+            return applyRemoteRefresh(latest)
+        } catch {
+            return .ignored
+        }
+    }
+
     @discardableResult
-    func applyRemoteRefresh(memos: [Memo]) -> RemoteSyncUpdate {
+    func applyRemoteRefresh(_ latest: Memo?) -> RemoteSyncUpdate {
         guard let current = memo else { return .ignored }
-        let latest = memos.first(where: { $0.id == current.id })
         if isEditing {
             latestRemoteMemo = latest
             wasDeletedRemotelyWhileEditing = latest == nil

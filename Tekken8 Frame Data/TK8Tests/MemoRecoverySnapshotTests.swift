@@ -209,6 +209,16 @@ final class MemoRecoverySnapshotTests: XCTestCase {
         XCTAssertTrue(filesAfterExpiry.isEmpty)
     }
 
+    func testRestoreAdvancesBothRevisionsWhenClockMovesBackwards() throws {
+        let repository = DefaultMemoRepository(coreDataManager: coreData)
+        let memo = try repository.save(character: "Jin", title: "Title", body: "Body", isPinned: true)
+        let earlier = memo.updatedAt.addingTimeInterval(-10)
+        try repository.restore(memos: [memo], restoredAt: earlier)
+        let restored = try XCTUnwrap(storage.fetchPayload(id: memo.id))
+        XCTAssertGreaterThan(restored.updatedAt, memo.updatedAt)
+        XCTAssertEqual(restored.pinUpdatedAt, restored.updatedAt)
+    }
+
     func testSingleAndFullMergeRestorePreserveNewerMemosBumpUpdatedAtCreateBeforeRestoreSnapshotSyncAndLogAnalytics() async throws {
         let t1 = Date(timeIntervalSince1970: 1_700_000_100)
         let t2 = Date(timeIntervalSince1970: 1_700_000_200)

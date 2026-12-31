@@ -102,6 +102,7 @@ final class MemoCloudSyncSettingsViewController: UIViewController {
 
         let toggleLabel = PurchaseScreenLayout.label("iCloud memo sync", style: .body)
         toggleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        syncSwitch.accessibilityLabel = toggleLabel.text
         syncSwitch.onTintColor = .tkRed
         syncSwitch.accessibilityIdentifier = "memo_icloud_sync_switch"
         syncSwitch.setContentCompressionResistancePriority(.required, for: .horizontal)

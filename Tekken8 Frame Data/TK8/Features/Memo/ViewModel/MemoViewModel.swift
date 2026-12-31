@@ -9,8 +9,8 @@ import Foundation
 final class MemoViewModel: ObservableObject {
     @Published private(set) var filteredMemos: [Memo] = []
     private(set) var memos: [Memo] = []
-    private let remoteRefreshSubject = PassthroughSubject<[Memo], Never>()
-    var remoteRefreshPublisher: AnyPublisher<[Memo], Never> { remoteRefreshSubject.eraseToAnyPublisher() }
+    private let remoteRefreshSubject = PassthroughSubject<Void, Never>()
+    var remoteRefreshPublisher: AnyPublisher<Void, Never> { remoteRefreshSubject.eraseToAnyPublisher() }
     private let memoRepository: MemoRepository
     private let memoBackupCodec: MemoBackupCodec
     private var searchKeyword = ""
@@ -27,7 +27,7 @@ final class MemoViewModel: ObservableObject {
             .sink { [weak self] in
                 guard let self else { return }
                 if (try? self.fetch()) != nil {
-                    self.remoteRefreshSubject.send(self.memos)
+                    self.remoteRefreshSubject.send(())
                 }
             }
     }

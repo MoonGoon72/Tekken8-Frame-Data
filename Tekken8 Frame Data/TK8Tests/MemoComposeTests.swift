@@ -199,7 +199,7 @@ extension MemoComposeTests {
         remote.updatedAt = original.updatedAt.addingTimeInterval(60)
         try storage.upsertRemotePayload(remote)
 
-        XCTAssertEqual(viewModel.applyRemoteRefresh(memos: [remote.memo]), .ignored)
+        XCTAssertEqual(viewModel.applyRemoteRefresh(remote.memo), .ignored)
         XCTAssertTrue(viewModel.togglePin(title: original.title, body: original.rawBody))
         XCTAssertEqual(viewModel.finishEditing(title: original.title, body: original.rawBody), .persisted)
 
@@ -226,7 +226,7 @@ extension MemoComposeTests {
         remote.updatedAt = original.updatedAt.addingTimeInterval(60)
         repository.memos = [remote]
         repository.updateError = CocoaError(.fileWriteUnknown)
-        viewModel.applyRemoteRefresh(memos: [remote])
+        viewModel.applyRemoteRefresh(remote)
         XCTAssertTrue(viewModel.togglePin(title: original.title, body: original.rawBody))
 
         XCTAssertEqual(viewModel.finishEditing(title: original.title, body: original.rawBody), .skipped)
@@ -301,7 +301,7 @@ extension MemoComposeTests {
         let editor = MemoComposeViewModel(memoViewModel: MemoViewModel(memoRepository: repository), memo: original,
                                           analytics: RecordingAnalyticsClient())
         editor.beginEditing()
-        editor.applyRemoteRefresh(memos: [])
+        editor.applyRemoteRefresh(nil)
         var remote = original
         remote.isPinned = true
         repository.memos = [remote]
@@ -357,7 +357,7 @@ extension MemoComposeTests {
         remote.title = "V2"
         remote.body = "V2\nOriginal"
         repository.memos = [remote]
-        editor.applyRemoteRefresh(memos: [remote])
+        editor.applyRemoteRefresh(remote)
         repository.memos = [original]
 
         XCTAssertEqual(editor.finishEditing(title: original.title, body: "Edited body"), .persisted)
@@ -377,7 +377,7 @@ extension MemoComposeTests {
         remote.title = "V2"
         remote.body = "V2\nOriginal"
         repository.memos = [remote]
-        editor.applyRemoteRefresh(memos: [remote])
+        editor.applyRemoteRefresh(remote)
         repository.fetchError = CocoaError(.fileReadUnknown)
 
         XCTAssertEqual(editor.finishEditing(title: original.title, body: "Edited body"), .persisted)
@@ -459,6 +459,54 @@ extension MemoComposeTests {
         XCTAssertEqual(repository.updateCallCount, 0)
         XCTAssertEqual(repository.memos, [remote])
         XCTAssertFalse(analytics.events.contains(.memoSaveSucceeded(mode: .edit)))
+    }
+
+    @MainActor
+    func test_readingPinRendersMergedContentBeforeEditingAgain() throws {
+        let repository = MockMemoRepository()
+        let memo = try repository.save(character: "Jin", title: "Old", body: "Old\nBody", isPinned: false)
+        let controller = makeController(repository: repository, memo: memo)
+        let screen = try XCTUnwrap(controller.view as? MemoComposeView)
+        repository.memos[0].title = "Remote"
+        repository.memos[0].body = "Remote\nNew body"
+        let menu = try XCTUnwrap(controller.navigationItem.rightBarButtonItems?.last?.menu)
+        let pin = try XCTUnwrap(menu.children.compactMap { $0 as? UIAction }.first {
+            !$0.attributes.contains(.destructive)
+        })
+        UIButton().sendAction(pin)
+        XCTAssertTrue(repository.memos[0].isPinned)
+        XCTAssertEqual(screen.titleContent, "Remote")
+        XCTAssertEqual(screen.bodyContent, "New body")
+        tapPrimaryButton(in: controller)
+        tapPrimaryButton(in: controller)
+        XCTAssertEqual(repository.memos[0].title, "Remote")
+        XCTAssertEqual(repository.memos[0].rawBody, "New body")
+    }
+
+    @MainActor
+    func test_delayedRemoteRefreshAfterDoneKeepsSavedContent() async throws {
+        let repository = MockMemoRepository()
+        let changes = PassthroughSubject<Void, Never>()
+        let list = MemoViewModel(memoRepository: repository, remoteChangesPublisher: changes.eraseToAnyPublisher())
+        let memo = try repository.save(character: "Jin", title: "Old", body: "Old\nBody", isPinned: false)
+        let analytics = RecordingAnalyticsClient()
+        let editor = MemoComposeViewModel(memoViewModel: list, memo: memo, analytics: analytics)
+        let controller = MemoComposeViewController(
+            composeViewModel: editor, characterListViewModel: MemoTestCharacters(), analytics: analytics,
+            makeCharacterSelectViewController: { fatalError("Unexpected character selection") }
+        )
+        let screen = try XCTUnwrap(controller.view as? MemoComposeView)
+        tapPrimaryButton(in: controller)
+        screen.titleField.text = "Saved"
+        changes.send(())
+        tapPrimaryButton(in: controller)
+
+        let delivered = expectation(description: "Queued refresh delivered")
+        DispatchQueue.main.async { delivered.fulfill() }
+        await fulfillment(of: [delivered], timeout: 2)
+        XCTAssertEqual(repository.memos.first?.title, "Saved")
+        XCTAssertEqual(editor.memo, repository.memos.first)
+        XCTAssertEqual(screen.titleField.text, "Saved")
     }
 
     @MainActor
@@ -544,7 +592,7 @@ extension MemoComposeTests {
         tapPrimaryButton(in: controller)
         XCTAssertTrue(viewModel.isEditing)
         try repository.delete(memo: memo)
-        XCTAssertEqual(viewModel.applyRemoteRefresh(memos: []), .ignored)
+        XCTAssertEqual(viewModel.applyRemoteRefresh(nil), .ignored)
 
         tapPrimaryButton(in: controller)
 

@@ -41,7 +41,9 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
     private var initialSnapshotID: UUID?
     private var initialSnapshotPayloadsByID: [UUID: SyncedMemoPayload]?
     private var cycleFailure: MemoCloudSyncFailureCode?
-    private var needsCursorReplay = false
+    private enum CursorReplay { case nextFetch, restart }
+    private var cursorReplay: CursorReplay?
+    private var needsCursorReplay: Bool { cursorReplay != nil }
     private var isFetching = false
     private var isAwaitingFetchReturn = false
     private var candidateCursor: Data?
@@ -187,6 +189,9 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
         if case .accountChanged(let reason) = event {
             await handleAccountChange(reason)
             return
+        }
+        if cursorReplay == .nextFetch, case .fetchStarted = event {
+            cursorReplay = nil
         }
         guard !needsCursorReplay else { return }
 
@@ -344,7 +349,7 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
         }
 
         cycleFailure = nil
-        needsCursorReplay = false
+        cursorReplay = nil
         isFetching = true
         updateSyncState(.syncing)
         do {
@@ -463,7 +468,11 @@ final class MemoCloudSyncService: MemoCloudSyncing, MemoCloudSyncTransportDelega
 
     private func recordFailure(_ code: MemoCloudSyncFailureCode, replayCursor: Bool = false) {
         if replayCursor {
-            needsCursorReplay = true
+            // A transport retry can resume after a network failure. Local apply failures
+            // require a new engine using the last committed cursor.
+            if cursorReplay != .restart {
+                cursorReplay = code == .network ? .nextFetch : .restart
+            }
             candidateCursor = nil
         }
         cycleFailure = code

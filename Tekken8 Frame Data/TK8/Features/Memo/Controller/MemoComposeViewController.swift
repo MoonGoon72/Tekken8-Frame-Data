@@ -68,8 +68,8 @@ final class MemoComposeViewController: BaseViewController {
     override func bindViewModel() {
         composeViewModel.remoteRefreshPublisher
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] memos in
-                self?.handleRemoteRefresh(memos: memos)
+            .sink { [weak self] _ in
+                self?.handleRemoteRefresh()
             }
             .store(in: &subscriptionSet)
     }
@@ -140,20 +140,24 @@ final class MemoComposeViewController: BaseViewController {
         present(alert, animated: true)
     }
 
-    private func handleRemoteRefresh(memos: [Memo]) {
-        switch composeViewModel.applyRemoteRefresh(memos: memos) {
+    private func handleRemoteRefresh() {
+        switch composeViewModel.refreshFromStorage() {
         case .ignored:
             break
         case .updatedReadingView:
-            memoComposeView.configure(memo: composeViewModel.memo)
-            updateCharacter()
-            updateMode(resetReadingScrollOffset: false)
+            refreshReadingView()
         case .deletedWhileReading:
             hasHandledDismissSave = true
             if navigationController?.topViewController === self {
                 navigationController?.popViewController(animated: true)
             }
         }
+    }
+
+    private func refreshReadingView() {
+        memoComposeView.configure(memo: composeViewModel.memo)
+        updateCharacter()
+        updateMode(resetReadingScrollOffset: false)
     }
 
     private func updateMode(resetReadingScrollOffset: Bool = true) {
@@ -192,6 +196,9 @@ final class MemoComposeViewController: BaseViewController {
             guard let self else { return }
             if !composeViewModel.togglePin(title: memoComposeView.titleContent, body: memoComposeView.bodyContent) {
                 showSaveError()
+            } else if !composeViewModel.isEditing {
+                refreshReadingView()
+                return
             }
             composeRightBarButtons()
         }

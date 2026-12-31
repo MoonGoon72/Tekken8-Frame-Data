@@ -118,19 +118,19 @@ final class DefaultMemoRepository: MemoRepository {
 
         do {
             for memo in memos {
-                if let entity = try fetchMemoEntity(id: memo.id) {
-                    if !insertedEntities.contains(entity) {
-                        updatedEntities.insert(entity)
-                    }
-                    // Preserve existing cloudSystemFields so CloudKit updates cleanly.
-                    apply(memo, to: entity, timestamp: restoredAt)
-                    restoredEntities.append(entity)
-                } else {
-                    let entity = MemoEntity(context: context)
-                    apply(memo, to: entity, timestamp: restoredAt)
+                let existing = try fetchMemoEntity(id: memo.id)
+                let entity = existing ?? MemoEntity(context: context)
+                if existing == nil {
                     insertedEntities.insert(entity)
-                    restoredEntities.append(entity)
+                } else if !insertedEntities.contains(entity) {
+                    updatedEntities.insert(entity)
                 }
+
+                // Advance both revisions even when the device clock moved backwards.
+                let latest = max(memo.updatedAt, entity.updatedAt ?? .distantPast, entity.pinUpdatedAt ?? .distantPast)
+                let revision = restoredAt > latest ? restoredAt : latest.addingTimeInterval(0.001)
+                apply(memo, to: entity, timestamp: revision)
+                restoredEntities.append(entity)
             }
             try outbox.save(restoredEntities.compactMap(\.id).map(MemoCloudRecordChange.save))
         } catch {
